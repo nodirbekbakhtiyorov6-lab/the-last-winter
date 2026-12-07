@@ -3,8 +3,8 @@
 // Static parts are baked per material to keep draw calls low.
 import * as THREE from 'three';
 import { mergeGeometries } from '../lib/BufferGeometryUtils.js';
-import { mulberry32, lerp } from './util.js?v=1796680458';
-import { terrainHeight, LAYOUT } from './terrain.js?v=1796680458';
+import { mulberry32, lerp } from './util.js?v=1796684458';
+import { terrainHeight, LAYOUT } from './terrain.js?v=1796684458';
 
 // ------------------------------------------------------------------ helpers
 function boxUV(geo, w, h, d, density) {
@@ -888,6 +888,13 @@ export function buildSettlement(T, physics, quality) {
         f.mesh.rotation.y += dt * f.speed * 0.2;
       }
     },
+  };
+  // the same joinery for houses out in the wider world (world.js)
+  state.kit = {
+    M, T, physics, group, place, toWorld, localBox, localPlatform, makeDoor, addSteps, addCanopy, logGeo, bakeStatic,
+    house: (opts) => buildHouse(M, T, opts, physics),
+    izba: (h) => buildInteriorIzba(h, M), shed: (h) => buildInteriorShed(h, M),
+    houses, flames, halos, lights, smokeSources, interact, fires,
   };
   state.update(0, 0, houses[0].center);
   return state;

@@ -75,7 +75,7 @@
   /* the cartographer's map */
   #map { display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(5,6,8,.7); opacity: 0; transition: opacity .5s; z-index: 24; }
   #map.on { opacity: 1; pointer-events: auto; }
-  #mapCanvas { width: min(92vw, 118vh); height: auto; aspect-ratio: 1080 / 1000; max-height: 88vh; box-shadow: 0 10px 40px rgba(0,0,0,.65); transform: rotate(-.5deg); }
+  #mapCanvas { width: auto; height: auto; max-width: 92vw; max-height: 88vh; box-shadow: 0 10px 40px rgba(0,0,0,.65); transform: rotate(-.5deg); }
   #map .close { margin-top: 12px; font-family: ui-monospace, Menlo, monospace; font-size: 10px; letter-spacing: .2em; color: #8a96a6; }
   #mapBtn { display: none; } #mapBtn.on { display: inline-block; }
   /* journal */
@@ -236,6 +236,6 @@
   <div id="skip">CLICK TO SKIP</div>
   <div id="loading" class="layer fade">GATHERING SNOW…</div>
 
-  <script type="module" src="./js/main.js?v=1796680458"></script>
+  <script type="module" src="./js/main.js?v=1796684458"></script>
 </body>
 </html>

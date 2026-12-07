@@ -1,3 +1,5 @@
+const clampA = (v, a, b) => Math.max(a, Math.min(b, v));
+const damp1 = (a, b, k) => a + (b - a) * Math.min(1, k);
 // Fully synthesised soundscape (Web Audio, no files): wind bed with gusts,
 // snowfall hiss, creaking trees, distant owl / wolf, crunchy footsteps,
 // wooden cabin creaks, crackling fireplace and sparse melancholic music.
@@ -216,6 +218,23 @@ export class Soundscape {
     this.play(b, { gain, rate: 0.7 + Math.random() * 0.2, freq: 1100, q: 0.6, bus: this.master, reverb: 0.05 });
   }
 
+  // the hiss of sled runners over packed snow, as long as the sled is moving
+  runner(level) {
+    if (!this.ready) return;
+    if (!this.runnerG) {
+      const ctx = this.ctx, s = ctx.createBufferSource();
+      s.buffer = this.white; s.loop = true;
+      const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 2600; f.Q.value = 0.7;
+      const f2 = ctx.createBiquadFilter(); f2.type = 'lowpass'; f2.frequency.value = 5200;
+      this.runnerG = ctx.createGain(); this.runnerG.gain.value = 0;
+      s.connect(f).connect(f2).connect(this.runnerG).connect(this.master);
+      s.start();
+      this.runnerF = f;
+    }
+    const t = this.ctx.currentTime;
+    this.runnerG.gain.setTargetAtTime(clampA(level, 0, 1) * 0.12, t, 0.15);
+    this.runnerF.frequency.setTargetAtTime(1800 + clampA(level, 0, 1) * 1600, t, 0.2);
+  }
   door() {
     this.play(this.doorBuf, { gain: 0.25, rate: 1.6, freq: 900, q: 4, bus: this.master, reverb: 0.2 });
   }
@@ -529,7 +548,7 @@ export class Soundscape {
   }
 
   // ---------------------------------------------------------- per frame
-  update(dt, { gust, windSpeed, indoor, fireDist, nearCabin, time, storm = 0 }) {
+  update(dt, { gust, windSpeed, indoor, fireDist, nearCabin, time, storm = 0, region = 'home' }) {
     if (!this.ready) return;
     const ctx = this.ctx, now = ctx.currentTime;
     this.indoor += (indoor - this.indoor) * Math.min(1, dt * 2.5);
@@ -539,7 +558,9 @@ export class Soundscape {
     this.inBus.gain.setTargetAtTime(io, now, 0.2);
     this.inWind.gain.setTargetAtTime(0.12 * (0.4 + gust), now, 0.2);
 
-    const w = (0.6 + gust * 1.6) * (1 + storm * 0.9);
+    const exposed = region === 'mountains' ? 1.55 : region === 'plains' ? 1.35 : region === 'lakes' ? 1.15 : region === 'wilds' || region === 'forest' ? 0.85 : 1;
+    this.exposed = damp1(this.exposed ?? 1, exposed, dt * 0.4);
+    const w = (0.6 + gust * 1.6) * (1 + storm * 0.9) * this.exposed;
     this.stormBus.gain.setTargetAtTime(storm * storm * 0.45 * (0.7 + gust * 0.6), now, 0.4);
     this.howlF[0].frequency.setTargetAtTime(380 + Math.sin(time * 0.31) * 120 + gust * 260, now, 0.5);
     this.howlF[1].frequency.setTargetAtTime(600 + Math.sin(time * 0.23 + 2) * 180 + gust * 320, now, 0.5);
@@ -565,8 +586,17 @@ export class Soundscape {
       if (io > 0.5 || nearCabin) this.play(this.creakBuf[Math.floor(Math.random() * 3)], { gain: 0.06 + io * 0.06, rate: 1.4 + Math.random() * 0.6, freq: 1100, q: 4, bus: this.master, reverb: 0.2 });
     }
     if (this.timers.animal <= 0) {
-      this.timers.animal = 25 + Math.random() * 40;
-      if (io < 0.5) (Math.random() < 0.35 ? this.wolfChorus(0, 1 + Math.floor(Math.random() * 3), 0.75) : this.owl());
+      // each country its own voices: owls and wolves in the forest, ravens on the plains,
+      // wolves near in the mountains, owls and odd calls in the Wilds
+      const wild = region === 'wilds', open = region === 'plains' || region === 'lakes', high = region === 'mountains';
+      this.timers.animal = (wild ? 14 : 25) + Math.random() * 40;
+      if (io < 0.5) {
+        const r = Math.random();
+        if (open) r < 0.6 ? this.caw({ gain: 0.6, n: 1 + Math.floor(Math.random() * 3), pan: (Math.random() - 0.5) * 1.6, dist: 0.5 }) : this.wolfChorus(0, 1, 0.85);
+        else if (high) r < 0.6 ? this.wolfChorus(0, 2 + Math.floor(Math.random() * 3), 0.6) : this.caw({ gain: 0.4, n: 1, dist: 0.7 });
+        else if (wild) r < 0.5 ? this.owl() : r < 0.8 ? this.foxBark(0.4) : this.tinkle(0.25);
+        else (r < 0.35 ? this.wolfChorus(0, 1 + Math.floor(Math.random() * 3), 0.75) : this.owl());
+      }
     }
     if (this.timers.branch <= 0) {
       this.timers.branch = 15 + Math.random() * 30;

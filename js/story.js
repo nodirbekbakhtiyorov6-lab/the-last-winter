@@ -7,10 +7,10 @@
 // cards. It talks to the game only through the small ctx object main.js
 // passes in, so later chapters can reuse it.
 import * as THREE from 'three';
-import { terrainHeight, LAYOUT, TRAIL, NORTH_ROAD } from './terrain.js?v=1796680458';
-import { Hollow } from './hollow.js?v=1796680458';
-import { Traveler } from './character.js?v=1796680458';
-import { clamp, damp, angleDiff } from './util.js?v=1796680458';
+import { terrainHeight, LAYOUT, TRAIL, NORTH_ROAD } from './terrain.js?v=1796684458';
+import { Hollow } from './hollow.js?v=1796684458';
+import { Traveler } from './character.js?v=1796684458';
+import { clamp, damp, angleDiff } from './util.js?v=1796684458';
 
 const SAVE_KEY = 'thelastwinter.save.v1';
 
@@ -37,7 +37,7 @@ export const NOTES = {
 };
 
 // journal entries: written by Elias, in the order he finds things
-const ENTRIES = {
+export const ENTRIES = {
   letter: { title: 'The letter',
     text: 'It reached me in the south, folded inside a parcel with no sender. Her hand: the hooked y, the o she never closes. Mira has been dead eleven years. I buried an empty box. Now I am going back to Eirn.' },
   rescued: { title: 'The drift',
@@ -273,7 +273,7 @@ export class Story {
     const [ct, cn] = CHAPTERS[this.chapter] || CHAPTERS[1];
     return `<div class="head"><span>${ct}</span>${cn}</div>
       <div class="obj">${OBJECTIVES[this.objective] || ''}</div>
-      <div class="list">${list || '<p class="none">Nothing written yet.</p>'}</div>
+      <div class="list">${list || '<p class="none">Nothing written yet.</p>'}${this.extraJournal ? this.extraJournal() : ''}</div>
       <div class="close">PRESS J OR CLICK TO CLOSE</div>`;
   }
   openJournal() { this.ui.book.innerHTML = this.journalHTML(); this.ui.journal.classList.add('on'); this.ui.book.scrollTop = 0; }
@@ -302,6 +302,7 @@ export class Story {
     } else if (id === 'cabin' && this.add('noteR')) { this.flags.noteR = true; this.progress(); }
     else if (id === 'izba') this.add('izba');
     else if (id === 'shed') this.add('shed');
+    else if (ENTRIES['n_' + id]) this.add('n_' + id);
   }
   onRescued(mode) {
     if (this.flags.rescued) return;

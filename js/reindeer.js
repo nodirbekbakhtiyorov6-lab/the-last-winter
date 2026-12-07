@@ -8,8 +8,8 @@
 // and hoof prints in the deep snow.
 import * as THREE from 'three';
 import { mergeGeometries } from '../lib/BufferGeometryUtils.js';
-import { terrainHeight, LAYOUT } from './terrain.js?v=1796680458';
-import { clamp, lerp, damp, smoothstep, angleDiff, mulberry32 } from './util.js?v=1796680458';
+import { terrainHeight, LAYOUT, openWaterAt, roadDist, WORLD } from './terrain.js?v=1796684458';
+import { clamp, lerp, damp, smoothstep, angleDiff, mulberry32 } from './util.js?v=1796684458';
 
 // ---------------------------------------------------------------- skin builder
 class Skin {
@@ -373,6 +373,7 @@ export class Reindeer {
     // ---------------- behaviour state
     const home = LAYOUT.deer;
     this.home = new THREE.Vector2(home.x, home.z);
+    this.home0 = this.home.clone();
     this.pos = new THREE.Vector2(home.x + 1.1, home.z + 1.0);
     this.heading = 2.5;
     this.speed = 0; this.phase = 0;
@@ -400,9 +401,14 @@ export class Reindeer {
     physics.addCircle(home.x, home.z, 0.14);
     this.lead = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1, 4), M.leather);
     this.group.add(post, this.lead);
-    this.colBody = physics.addBox(0, 0, 0.32, 0.9, 0, -100, 100);
-    this.colSled = physics.addBox(0, 0, 0.45, 1.15, 0, -100, 100);
+    this.colBody = physics.addDynamicBox(0, 0, 0.32, 0.9, 0, -100, 100);
+    this.colSled = physics.addDynamicBox(0, 0, 0.45, 1.15, 0, -100, 100);
     this.interact = { id: 'deer', label: 'Pat the reindeer', pos: new THREE.Vector3(), radius: 2.1 };
+    // the sled can be driven: stand on the runners, hold the bow, shake the reins
+    this.sledInteract = { id: 'sled', label: 'Stand on the sled and take the reins', pos: new THREE.Vector3(), radius: 1.9 };
+    this.driven = false; this.free = false; // free: parked away from the post, no lead rope
+    this.drive = { thr: 0, steer: 0, brake: false };
+    this.bumpT = 0; this.vel = new THREE.Vector2();
     this.place(0.016);
   }
 
@@ -423,6 +429,10 @@ export class Reindeer {
     }
     for (const z of [-0.88, -0.32, 0.24, 0.72]) box(0.78, 0.04, 0.06, M.dark, 0, 0.33, z);
     for (let i = 0; i < 10; i++) box(0.8, 0.028, 0.17, M.wood, 0, 0.365, -1.0 + i * 0.2).rotation.z = (i % 3 - 1) * 0.01;
+    // footboards on the runner tails, where the driver stands
+    for (const s of [1, -1]) { box(0.16, 0.03, 0.42, M.wood, 0.36 * s, 0.07, -1.28); mesh(taperTube([[0.36 * s, 0.04, -1.15], [0.36 * s, 0.05, -1.5]], 0.028, 0.024, 4, 5), M.dark); }
+    // driving bow: the bar the driver holds on to
+    mesh(taperTube([[-0.38, 0.62, -1.08], [-0.36, 1.05, -1.2], [0, 1.12, -1.22], [0.36, 1.05, -1.2], [0.38, 0.62, -1.08]], 0.02, 0.02, 14, 5), M.dark);
     // bent-wood backrest
     mesh(taperTube([[-0.4, 0.37, -1.02], [-0.36, 0.78, -1.08], [0, 0.92, -1.1], [0.36, 0.78, -1.08], [0.4, 0.37, -1.02]], 0.025, 0.025, 18, 5), M.dark);
     for (const x of [-0.18, 0, 0.18]) box(0.03, 0.42, 0.03, M.wood, x, 0.62, -1.08);
@@ -482,12 +492,102 @@ export class Reindeer {
     this.lastRunner = null;
   }
   goHome() {
-    this.scripted = null;
+    this.scripted = null; this.driven = false; this.free = false; this.home.copy(this.home0);
     this.teleport(this.home.x + 1.1, this.home.y + 1.0, 2.5);
     this.state = 'graze'; this.stateT = 6;
   }
 
+  // the rider's spot on the footboards, behind the bow
+  riderSpot(out = new THREE.Vector3()) {
+    const dir = this.sf.clone().sub(this.sr).normalize();
+    const x = this.sr.x - dir.x * 0.18, z = this.sr.y - dir.y * 0.18;
+    return out.set(x, terrainHeight(x, z) + 0.2, z);
+  }
+  sledHeading() { const d = this.sf.clone().sub(this.sr); return Math.atan2(d.x, d.y); }
+  // where to step off: beside the sled, clear of anything solid
+  dismountSpot() {
+    const h = this.sledHeading(), mid = this.sf.clone().add(this.sr).multiplyScalar(0.5);
+    this.colBody.enabled = this.colSled.enabled = false;
+    let best = null;
+    for (const side of [1, -1, 2, -2]) for (const along of [0, -1.2, 1.2, -2.2]) {
+      const k = Math.sign(side) * (Math.abs(side) === 1 ? 1.3 : 2.2);
+      const x = mid.x - Math.cos(h) * k + Math.sin(h) * along, z = mid.y + Math.sin(h) * k + Math.cos(h) * along;
+      if (!this.physics.blocked(x, terrainHeight(x, z) + 0.6, z, 0.4, false) && !openWaterAt(x, z, -1)) { best = [x, z]; break; }
+    }
+    this.colBody.enabled = this.colSled.enabled = true;
+    return best || [mid.x, mid.y];
+  }
+  park() {
+    this.driven = false; this.speed = 0;
+    const atHome = this.pos.distanceTo(this.home0) < 14;
+    this.free = !atHome;
+    this.home.copy(atHome ? this.home0 : this.pos);
+    this.state = 'idle'; this.stateT = 3;
+  }
+
+  driveStep(dt, audio, atmo) {
+    const D = this.drive, maxF = 8.2, maxR = 1.4;
+    const fx = Math.sin(this.heading), fz = Math.cos(this.heading);
+    const x0 = this.pos.x, z0 = this.pos.y;
+    const h0 = terrainHeight(x0, z0), grade = (terrainHeight(x0 + fx * 1.6, z0 + fz * 1.6) - h0) / 1.6;
+    let target = D.thr > 0 ? D.thr * maxF : D.thr < 0 ? D.thr * maxR : 0;
+    // uphill the deer labours, downhill the sled runs on; the old roads are packed and quick
+    target *= target > 0 ? (grade > 0 ? 1 - clamp(grade, 0, 0.75) * 0.9 : 1 + clamp(-grade, 0, 0.4) * 0.25) : 1;
+    if (roadDist(x0, z0) < 4) target *= 1.15;
+    const rate = D.brake ? 4 : target > this.speed + 0.05 ? 1.1 : target < this.speed - 0.05 && D.thr <= 0 ? 1.0 : 1.6;
+    this.speed = damp(this.speed, D.brake ? 0 : target, rate, dt);
+    // the faster, the wider the turn
+    const sp = Math.abs(this.speed), turn = lerp(1.5, 0.55, clamp(sp / maxF, 0, 1)) * (0.35 + 0.65 * clamp(sp / 1.2, 0, 1));
+    this.heading -= D.steer * turn * dt * (this.speed < -0.05 ? -1 : 1);
+    const nfx = Math.sin(this.heading), nfz = Math.cos(this.heading);
+    const want = new THREE.Vector2(x0 + nfx * this.speed * dt, z0 + nfz * this.speed * dt);
+    // collide with the world (but not with ourselves), refuse black water and the edge of the land
+    this.colBody.enabled = this.colSled.enabled = false;
+    const p3 = new THREE.Vector3(want.x, terrainHeight(want.x, want.y), want.y);
+    this.physics.resolve(p3, 0.55);
+    // the sled must fit too: test its middle where it will be
+    const sm = new THREE.Vector3((this.sf.x + this.sr.x) / 2 + (p3.x - x0), 0, (this.sf.y + this.sr.y) / 2 + (p3.z - z0));
+    sm.y = terrainHeight(sm.x, sm.z);
+    const smx = sm.x, smz = sm.z;
+    this.physics.resolve(sm, 0.5);
+    p3.x += (sm.x - smx) * 0.6; p3.z += (sm.z - smz) * 0.6;
+    this.colBody.enabled = this.colSled.enabled = true;
+    if (openWaterAt(p3.x, p3.z, -2) || p3.x < WORLD.x0 + 32 || p3.x > WORLD.x1 - 32 || p3.z < WORLD.z0 + 32 || p3.z > WORLD.z1 - 32) { p3.x = x0; p3.z = z0; }
+    const moved = Math.hypot(p3.x - x0, p3.z - z0), expect = Math.abs(this.speed) * dt;
+    this.bumpT -= dt;
+    if (expect > 0.02 && moved < expect * 0.45) {
+      // ran into something: stop hard, a thud, the bells jangle
+      if (sp > 2.2 && this.bumpT <= 0) { audio.thud?.(clamp(sp / 8, 0.2, 0.8)); audio.bell(0.7); audio.snort(0.5); this.bumpT = 0.8; this.bumped = clamp(sp / 8, 0.2, 1); }
+      this.speed *= 0.25;
+    }
+    this.vel.set((p3.x - x0) / Math.max(dt, 1e-4), (p3.z - z0) / Math.max(dt, 1e-4));
+    this.pos.set(p3.x, p3.z);
+    this.state = Math.abs(this.speed) > 0.08 ? 'walk' : 'idle';
+    this.grazeW = damp(this.grazeW, 0, 4, dt);
+    this.lookW = damp(this.lookW, 0, 4, dt);
+    this.lookYaw = damp(this.lookYaw, clamp(-D.steer * 0.6, -0.6, 0.6), 4, dt);
+    this.phase += Math.abs(this.speed) * dt * (this.speed > 4 ? 1.9 : 2.6) * (this.speed < 0 ? -1 : 1);
+    // hooves and runners
+    if (this.hoofQueue) { if (sp > 0.3) audio.hoof(clamp(0.12 + sp * 0.04, 0, 0.45)); this.hoofQueue = 0; }
+    audio.runner?.(clamp(sp / 7, 0, 1));
+    if (sp > 5 && Math.random() < dt * sp * 0.5) atmo.puff?.(new THREE.Vector3(this.sr.x, terrainHeight(this.sr.x, this.sr.y), this.sr.y), 0.6);
+  }
+
   update(dt, t, player, audio, atmo) {
+    if (this.driven) {
+      this.driveStep(dt, audio, atmo);
+      this.place(dt, t);
+      this.animate(dt, t);
+      this.dragSled(dt);
+      this.lead.visible = false;
+      this.bellT -= dt * (0.3 + Math.abs(this.speed) * 1.5);
+      if (this.bellT <= 0) { this.bellT = 0.25 + Math.random() * 0.5; audio.bell(0.25 + clamp(Math.abs(this.speed) / 8, 0, 0.4)); }
+      this.breathT -= dt * (1 + Math.abs(this.speed) * 0.25);
+      if (this.breathT <= 0) { this.breathT = 1.6 + Math.random(); const m = this.mouth.getWorldPosition(new THREE.Vector3()); atmo.breath(m, new THREE.Vector3(Math.sin(this.heading), -0.3, Math.cos(this.heading)), 1.2); }
+      this.interact.pos.set(this.pos.x, this.root.position.y + 1.0, this.pos.y);
+      return;
+    }
+    audio.runner?.(0);
     const toP = new THREE.Vector2(player.x - this.pos.x, player.z - this.pos.y);
     const pd = this.scripted ? 99 : toP.length();
     this.stateT -= dt;
@@ -534,8 +634,8 @@ export class Reindeer {
     this.pos.set(p3.x, p3.z);
     if (!this.scripted) {
       // the lead rope holds it near the post
-      const tx = this.pos.x - this.home.x, tz = this.pos.y - this.home.y, tl = Math.hypot(tx, tz);
-      if (tl > 2.3) this.pos.set(this.home.x + tx / tl * 2.3, this.home.y + tz / tl * 2.3);
+      const tx = this.pos.x - this.home.x, tz = this.pos.y - this.home.y, tl = Math.hypot(tx, tz), R = this.free ? 1.2 : 2.3;
+      if (tl > R) this.pos.set(this.home.x + tx / tl * R, this.home.y + tz / tl * R);
     }
 
     this.phase += this.speed * dt * 2.6;
@@ -561,8 +661,8 @@ export class Reindeer {
     if (this.snortT <= 0) { this.snortT = 9 + Math.random() * 14; if (pd < 22) audio.snort(clamp(1 - pd / 22, 0, 1) * 0.6); }
 
     // the lead rope: post ring to halter, sagging a little
-    this.lead.visible = !this.scripted;
-    if (!this.scripted) {
+    this.lead.visible = !this.scripted && !this.free;
+    if (this.lead.visible) {
       const a = this.postTop, b = this.mouth.getWorldPosition(new THREE.Vector3());
       b.y -= 0.12;
       const dv = b.clone().sub(a);
@@ -573,6 +673,7 @@ export class Reindeer {
     }
     // keep the interaction point on its shoulder
     this.interact.pos.set(this.pos.x, this.root.position.y + 1.0, this.pos.y);
+    this.riderSpot(this.sledInteract.pos); this.sledInteract.pos.y += 0.8;
   }
 
   pat(audio, atmo) {
@@ -674,6 +775,7 @@ export class Reindeer {
     const rope = 0.85, Ls = 2.2;
     const d = this.sf.clone().sub(hitch);
     if (d.length() > rope) this.sf.copy(hitch).addScaledVector(d.normalize(), rope);
+    else if (d.length() < 0.45) this.sf.copy(hitch).addScaledVector(d.lengthSq() > 1e-6 ? d.normalize() : new THREE.Vector2(-Math.sin(this.heading), -Math.cos(this.heading)), 0.45); // backing up pushes the sled
     const e = this.sr.clone().sub(this.sf);
     this.sr.copy(this.sf).addScaledVector(e.normalize(), Ls);
     const dir = this.sf.clone().sub(this.sr).normalize();

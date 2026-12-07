@@ -2,9 +2,9 @@
 // instancing (so frustum + shadow culling work), LODs, a hero tree for the
 // foreground and an endless ring of distant silhouettes.
 import * as THREE from 'three';
-import { mulberry32, lerp, smoothstep, fbm, vnoise, clamp, distToPolyline } from './util.js?v=1796680458';
-import { terrainHeight, clearingMask, meadowMask, keepClear, LAYOUT, PATH } from './terrain.js?v=1796680458';
-import { addWind, createClumpMaterial } from './shaders.js?v=1796680458';
+import { mulberry32, lerp, smoothstep, fbm, vnoise, clamp, distToPolyline } from './util.js?v=1796684458';
+import { terrainHeight, clearingMask, meadowMask, keepClear, LAYOUT, PATH, WORLD, HOME_R, forestDensity, wildsMask, mountainMask } from './terrain.js?v=1796684458';
+import { addWind, createClumpMaterial } from './shaders.js?v=1796684458';
 
 const C = (h) => new THREE.Color(h);
 const COL = {
@@ -187,6 +187,8 @@ function makePineGeometry(seed, P) {
   const rng = mulberry32(seed);
   const bark = new GeoBuilder();
   buildTrunk(bark, rng, P.H, P.trunkR, P.trunkR * 0.22, P.lod ? 5 : 7, P.lod ? 3 : 6, P.dead, P.y0);
+  // far trunks: cooler and darker, so warm bark does not glow pink through the fog
+  if (P.lod) for (let i = 0; i < bark.col.length; i += 3) { bark.col[i] *= 0.62; bark.col[i + 1] *= 0.7; bark.col[i + 2] *= 0.84; }
   const core = new GeoBuilder();
   const cl = new ClumpBuilder();
   buildFoliage2(core, cl, rng, P);
@@ -205,6 +207,7 @@ function randomPineParams(rng, kind, lod) {
     case 'young': { const H = 6 + rng() * 3; P = { H, R: H * (0.26 + rng() * 0.05), tiers: 11, y0: H * 0.05, shapeExp: 1.0, droop: 0.3, gaps: 0, snow: 0.82, dead: 0 }; break; }
     case 'ragged': { const H = 22 + rng() * 6; P = { H, R: H * (0.16 + rng() * 0.04), tiers: 19, y0: H * (0.3 + rng() * 0.08), shapeExp: 0.7, droop: 0.55, gaps: 0.28, snow: 0.55, dead: 8 }; break; }
     case 'heavy': { const H = 15 + rng() * 5; P = { H, R: H * (0.22 + rng() * 0.04), tiers: 15, y0: H * 0.08, shapeExp: 1.05, droop: 0.5, gaps: 0.02, snow: 0.95, dead: 1 }; break; }
+    case 'dead': { const H = 13 + rng() * 7; P = { H, R: H * (0.12 + rng() * 0.03), tiers: 10, y0: H * (0.3 + rng() * 0.1), shapeExp: 0.8, droop: 0.65, gaps: 0.55, snow: 0.35, dead: 16 }; break; }
     case 'old': { const H = 21 + rng() * 7; P = { H, R: H * (0.15 + rng() * 0.03), tiers: 15, y0: H * (0.36 + rng() * 0.1), shapeExp: 0.85, droop: 0.5, gaps: 0.15, snow: 0.6, dead: 9 }; break; }
     default: { const H = 16 + rng() * 6; P = { H, R: H * 0.18, tiers: 18, y0: H * 0.15, shapeExp: 0.9, droop: 0.4, gaps: 0.15, snow: 0.45, dead: 3 }; }
   }
@@ -233,6 +236,9 @@ export function buildForest(textures, quality, physics) {
   const oldTrees = [0, 1, 2].map((i) => makePineGeometry(3000 + i * 41, randomPineParams(oldRng, 'old', false)));
   const OLD0 = detailed.length;
   detailed.push(...oldTrees);
+  const DEAD0 = detailed.length;
+  const deadRng = mulberry32(8181);
+  detailed.push(...[0, 1].map((i) => makePineGeometry(7000 + i * 53, randomPineParams(deadRng, 'dead', false))));
   const lowRng = mulberry32(777);
   const low = ['classic', 'spire', 'heavy', 'ragged', 'dark'].map((k, i) => makePineGeometry(5000 + i * 31, randomPineParams(lowRng, k, true)));
 
@@ -337,6 +343,83 @@ export function buildForest(textures, quality, physics) {
   };
   updateRing(LAYOUT.center.x, LAYOUT.center.z, true);
 
+  // ------------------------------------------------ the wider world: sectors of forest grown on demand
+  // Every 128 m sector is seeded from its coordinates, so the same trees always grow in the same
+  // places. A sector is grown (trees, trunk colliders, far-LOD meshes) when it comes within sight;
+  // its meshes are hidden again when you are far away.
+  const SECT = 128, sectors = new Map();
+  const cellO = quality.treeCell * 1.12;
+  const VIEW = quality.lite ? 250 : 320;
+  const farMeshes = [...group.children.filter((o) => o.isInstancedMesh && !nearMeshes.includes(o))].map((im) => ({ im, c: im.boundingSphere.center.clone(), r: im.boundingSphere.radius }));
+  const growSector = (si, sj) => {
+    const key = si + ',' + sj;
+    if (sectors.has(key)) return;
+    const rs = mulberry32(((si * 73856093) ^ (sj * 19349663) ^ 0x5bd1e995) >>> 0);
+    const list = [];
+    for (let gx = 0; gx < SECT; gx += cellO) for (let gz = 0; gz < SECT; gz += cellO) {
+      const x = si * SECT + gx + rs() * cellO, z = sj * SECT + gz + rs() * cellO;
+      const a = rs(), b = rs(), kind = Math.floor(rs() * 1e6), rot = rs() * Math.PI * 2;
+      const r = Math.hypot(x - cx, z - cz);
+      if (r < maxR || x < WORLD.x0 + 10 || x > WORLD.x1 - 10 || z < WORLD.z0 + 10 || z > WORLD.z1 - 10) continue;
+      const dens = forestDensity(x, z);
+      if (a > dens * 0.95 || keepClear(x, z, 0.6)) continue;
+      if (mountainMask(x, z) > 0.3) { // nothing roots on the cliffs
+        const e = 1.5, sl = Math.hypot(terrainHeight(x + e, z) - terrainHeight(x - e, z), terrainHeight(x, z + e) - terrainHeight(x, z - e)) / (2 * e);
+        if (sl > 0.9) continue;
+      }
+      const t = { x, z, r, s: lerp(0.75, 1.3, b) * (dens < 0.3 ? 0.85 : 1), rot, kind, edge: dens < 0.35 ? 0.5 : dens > 0.7 ? 0 : 0.2 };
+      t.dp = t.kind % OLD0;
+      if (t.s < 0.85 && t.edge > 0.3) t.dp = 2;
+      if (t.edge < 0.04 && (t.kind % 20) < 15) t.dp = OLD0 + (t.kind % 3);
+      if (wildsMask(x, z) > 0.4 && (t.kind % 10) < 4) t.dp = DEAD0 + (t.kind % 2);
+      t.H = detailed[t.dp].userData.height * t.s;
+      physics.addCircle(x, z, detailed[t.dp].userData.trunkR * t.s + 0.04);
+      list.push(t);
+    }
+    const byProto = new Map();
+    for (const t of list) { const lp = t.kind % (LITE ? 3 : low.length); if (!byProto.has(lp)) byProto.set(lp, []); byProto.get(lp).push(t); }
+    const meshes = [];
+    for (const [lp, items] of byProto) {
+      const im = new THREE.InstancedMesh(low[lp], mats, items.length);
+      items.forEach((t, i) => { im.setMatrixAt(i, treeMatrix(t, m4)); t.far = im; t.fi = i; t.m = m4.clone(); });
+      im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere();
+      group.add(im);
+      const fm = { im, c: im.boundingSphere.center.clone(), r: im.boundingSphere.radius };
+      farMeshes.push(fm); meshes.push(fm);
+    }
+    for (const t of list) { const k = Math.floor(t.x / IDX) + ',' + Math.floor(t.z / IDX); if (!idx.has(k)) idx.set(k, []); idx.get(k).push(t); }
+    sectors.set(key, { list, meshes });
+    return list.length;
+  };
+  const visibility = (px, pz) => {
+    for (const f of farMeshes) f.im.visible = Math.hypot(f.c.x - px, f.c.z - pz) - f.r < VIEW;
+  };
+  let frameN = 0;
+  const updateWorld = (px, pz) => {
+    frameN++;
+    // grow the nearest missing sector in sight (the one you stand in at once)
+    const si0 = Math.floor(px / SECT), sj0 = Math.floor(pz / SECT);
+    let grew = false;
+    if (!sectors.has(si0 + ',' + sj0)) { growSector(si0, sj0); grew = true; }
+    else if (frameN % 3 === 0) {
+      const R = Math.ceil(VIEW / SECT) + 1;
+      let best = null, bd = 1e9;
+      for (let i = si0 - R; i <= si0 + R; i++) for (let j = sj0 - R; j <= sj0 + R; j++) {
+        if (sectors.has(i + ',' + j)) continue;
+        const ccx = (i + 0.5) * SECT, ccz = (j + 0.5) * SECT;
+        if (ccx < WORLD.x0 - SECT || ccx > WORLD.x1 + SECT || ccz < WORLD.z0 - SECT || ccz > WORLD.z1 + SECT) { sectors.set(i + ',' + j, { list: [], meshes: [] }); continue; }
+        const d = Math.hypot(ccx - px, ccz - pz);
+        if (d < VIEW + SECT && d < bd) { bd = d; best = [i, j]; }
+      }
+      if (best) { growSector(best[0], best[1]); grew = true; }
+    }
+    if (grew || frameN % 12 === 0) visibility(px, pz);
+    if (grew) updateRing(px, pz, true);
+    else updateRing(px, pz, false);
+  };
+  // the ground under the canopy: the exact shade map at home, the forest's density further out
+  const shadeWorld = (x, z) => forestDensity(x, z) * 0.5 + (vnoise(x * 0.05, z * 0.05) - 0.5) * 0.08;
+
   // ------------------------------------------------ hero tree (foreground right)
   const hero = makeHeroTree(mats, textures);
   const hx = 7.6, hz = 9.2;
@@ -355,8 +438,8 @@ export function buildForest(textures, quality, physics) {
   trees.push({ x: h2x, z: h2z, r: 0, s: 1.6, H: 27 });
 
   // ------------------------------------------------ distant silhouettes
-  const far = buildFarForest(quality);
-  group.add(far);
+  // (the old ring of distant silhouettes around the border country is gone: the forest itself
+  // now goes on, sector by sector, wherever the land carries it)
 
   // ------------------------------------------------ canopy shade map for the ground
   const N = 200, CS = 2, off = 200;
@@ -380,7 +463,13 @@ export function buildForest(textures, quality, physics) {
     return clamp(v, 0, 1);
   };
 
-  return { group, trees, treeShade, materials: { barkMat, folMat }, update: (pos) => updateRing(pos.x, pos.z, false), ring: () => inRing.size };
+  const treeShadeAll = (x, z) => {
+    const r = Math.hypot(x - cx, z - cz);
+    if (r < HOME_R - 20) return treeShade(x, z);
+    const w = smoothstep(HOME_R - 20, HOME_R + 20, r);
+    return lerp(r < 200 * 1.41 ? treeShade(x, z) : 0.55, clamp(shadeWorld(x, z), 0, 1), w);
+  };
+  return { group, trees, treeShade: treeShadeAll, materials: { barkMat, folMat }, update: (pos) => updateWorld(pos.x, pos.z), ring: () => inRing.size, sectors, growSector };
 }
 
 function makePineMesh(mats, seed, P) {

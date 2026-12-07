@@ -1,15 +1,36 @@
 // Lightweight collision world: trunk circles (spatial hash), oriented boxes
 // for buildings / furniture, walkable platforms (porch, steps, floors)
 // and a sphere-march camera probe.
-import { terrainHeight } from './terrain.js?v=1796680458';
+import { terrainHeight } from './terrain.js?v=1796684458';
 
+const NONE = [];
 export class Physics {
   constructor() {
     this.cell = 6;
     this.grid = new Map();
     this.boxes = [];
     this.platforms = [];
+    // boxes and platforms are also filed in a coarse grid, so the world can hold many houses
+    this.bcell = 24;
+    this.bgrid = new Map();
+    this.pgrid = new Map();
+    this.dyn = []; // boxes that move (the reindeer and its sled)
   }
+  addDynamicBox(x, z, hx, hz, rot, y0 = -100, y1 = 100) {
+    const b = { x, z, hx, hz, c: Math.cos(rot), s: Math.sin(rot), y0, y1, enabled: true };
+    this.boxes.push(b); this.dyn.push(b);
+    return b;
+  }
+  file(grid, o) {
+    const m = Math.hypot(o.hx, o.hz) + 2.5, C = this.bcell;
+    for (let i = Math.floor((o.x - m) / C); i <= Math.floor((o.x + m) / C); i++) for (let j = Math.floor((o.z - m) / C); j <= Math.floor((o.z + m) / C); j++) {
+      const k = this.key(i, j);
+      if (!grid.has(k)) grid.set(k, []);
+      grid.get(k).push(o);
+    }
+  }
+  boxesNear(x, z) { return this.bgrid.get(this.key(Math.floor(x / this.bcell), Math.floor(z / this.bcell))) || NONE; }
+  platformsNear(x, z) { return this.pgrid.get(this.key(Math.floor(x / this.bcell), Math.floor(z / this.bcell))) || NONE; }
   key(i, j) { return i * 73856093 ^ j * 19349663; }
   addCircle(x, z, r) {
     const c = { x, z, r };
@@ -30,11 +51,13 @@ export class Physics {
   addBox(x, z, hx, hz, rot, y0 = -100, y1 = 100) {
     const b = { x, z, hx, hz, c: Math.cos(rot), s: Math.sin(rot), y0, y1, enabled: true };
     this.boxes.push(b);
+    this.file(this.bgrid, b);
     return b;
   }
   addPlatform(x, z, hx, hz, rot, top) {
     const p = { x, z, hx, hz, c: Math.cos(rot), s: Math.sin(rot), top };
     this.platforms.push(p);
+    this.file(this.pgrid, p);
     return p;
   }
   circlesNear(x, z) {
@@ -51,7 +74,7 @@ export class Physics {
 
   groundHeight(x, z, y = 1e9) {
     let h = terrainHeight(x, z);
-    for (const p of this.platforms) {
+    for (const p of this.platformsNear(x, z)) {
       const [lx, lz] = this.toLocal(p, x, z);
       if (Math.abs(lx) <= p.hx && Math.abs(lz) <= p.hz && p.top <= y + 0.62 && p.top > h) h = p.top;
     }
@@ -66,7 +89,9 @@ export class Physics {
         const d = Math.hypot(dx, dz), min = c.r + radius;
         if (d < min && d > 1e-5) { pos.x = c.x + (dx / d) * min; pos.z = c.z + (dz / d) * min; }
       }
-      for (const b of this.boxes) {
+      const near = this.boxesNear(pos.x, pos.z);
+      for (let bi = 0, bn = near.length + this.dyn.length; bi < bn; bi++) {
+        const b = bi < near.length ? near[bi] : this.dyn[bi - near.length];
         if (!b.enabled) continue;
         if (pos.y + height < b.y0 || pos.y > b.y1) continue;
         const [lx, lz] = this.toLocal(b, pos.x, pos.z);
@@ -99,7 +124,9 @@ export class Physics {
         if (Math.hypot(x - c.x, z - c.z) < c.r + r) return true;
       }
     }
-    for (const b of this.boxes) {
+    const near = this.boxesNear(x, z);
+    for (let bi = 0, bn = near.length + this.dyn.length; bi < bn; bi++) {
+      const b = bi < near.length ? near[bi] : this.dyn[bi - near.length];
       if (!b.enabled || y < b.y0 - r || y > b.y1 + r) continue;
       const [lx, lz] = this.toLocal(b, x, z);
       if (Math.abs(lx) < b.hx + r && Math.abs(lz) < b.hz + r) return true;

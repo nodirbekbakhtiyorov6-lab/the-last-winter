@@ -5,14 +5,18 @@
 // hand-drawn conifers that thin out at the clearings, the old road in double
 // line, hand lettering. Paper: foxing, a coffee ring, two fold creases, a
 // deckled edge. What Elias finds is added on top in pencil.
-import { terrainHeight, lakePolar, lakePoint, iceEdge, meadowMask, clearingMask, PATH, LAYOUT, NORTH_ROAD } from './terrain.js?v=1796680458';
-import { mulberry32, vnoise, fbm } from './util.js?v=1796680458';
+import { terrainHeight, lakePolar, lakePoint, iceEdge, meadowMask, clearingMask, PATH, LAYOUT, NORTH_ROAD, WORLD, LAKES, RIVERS, ROADS, PLACES, lakeShorePoint, forestDensity, mountainMask, lakeDistWorld, regionAt } from './terrain.js?v=1796684458';
+import { mulberry32, vnoise, fbm } from './util.js?v=1796684458';
 
-const X0 = -240, X1 = 300, Z0 = -300;
-const CW = 1080, CH = 1000;
+// two sheets: Elias's survey of the border country, and the old Crown map of all Eirn
+// (this module is loaded twice, once with ?sheet=world)
+const WORLDSHEET = new URL(import.meta.url).searchParams.get('sheet') === 'world';
+const X0 = WORLDSHEET ? WORLD.x0 : -240, X1 = WORLDSHEET ? WORLD.x1 : 300, Z0 = WORLDSHEET ? WORLD.z0 : -300;
+const CW = WORLDSHEET ? 1200 : 1080, CH = WORLDSHEET ? 1200 : 1000;
+export const SHEET = { x0: X0, x1: X1, z0: Z0, z1: Z0 + CH * (X1 - X0) / CW };
 const S = (X1 - X0) / CW; // metres per pixel
 const px = (x) => (x - X0) / S, pz = (z) => (z - Z0) / S;
-const SG = 4; // sample grid step, px
+const SG = WORLDSHEET ? 6 : 4; // sample grid step, px
 const GW = Math.ceil(CW / SG) + 2, GH = Math.ceil(CH / SG) + 2;
 
 const INK = '#3b2a1c', SEPIA = '#6b4c30', LEAD = '#4d4f55', PAPER = '#dccfb2';
@@ -22,12 +26,14 @@ export class CartoMap {
   constructor() {
     this.el = document.getElementById('map');
     this.cv = document.getElementById('mapCanvas');
-    this.cv.width = CW; this.cv.height = CH;
     this.base = null;
+    this.world = WORLDSHEET;
+    this.miniR = WORLDSHEET ? 150 : 70;
   }
 
   // ---------------------------------------------------------------- base sheet
   drawBase() {
+    if (WORLDSHEET) return this.drawWorldBase();
     const c = document.createElement('canvas'); c.width = CW; c.height = CH;
     const g = c.getContext('2d');
     const rnd = mulberry32(11);
@@ -343,6 +349,7 @@ export class CartoMap {
   // marks: [{ x, z, label, kind: 'x'|'o'|'line', pts, dy }]
   draw(marks, player, heading, cv = this.cv) {
     if (!this.base) this.drawBase();
+    if (cv.width !== CW || cv.height !== CH) { cv.width = CW; cv.height = CH; }
     const g = cv.getContext('2d');
     g.clearRect(0, 0, CW, CH);
     g.drawImage(this.base, 0, 0);
@@ -365,7 +372,7 @@ export class CartoMap {
     };
     // pencil notes find a free spot, with a leader line when they had to move away
     const cab = LAYOUT.cabin;
-    const taken = [[px(cab.x) - 72, pz(cab.z) - 38, 144, 26], [px(LAYOUT.hollow.x) + 46, pz(LAYOUT.hollow.z) - 16, 112, 26]];
+    const taken = WORLDSHEET ? [] : [[px(cab.x) - 72, pz(cab.z) - 38, 144, 26], [px(LAYOUT.hollow.x) + 46, pz(LAYOUT.hollow.z) - 16, 112, 26]];
     for (const m of marks) if (m.kind !== 'line') taken.push([px(m.x) - 8, pz(m.z) - 8, 16, 16]);
     const hit = (r) => taken.some((t) => r[0] < t[0] + t[2] && r[0] + r[2] > t[0] && r[1] < t[1] + t[3] && r[1] + r[3] > t[1]);
     const note = (t, X, Y, pref) => {
@@ -395,6 +402,12 @@ export class CartoMap {
         continue;
       }
       const X = px(m.x), Y = pz(m.z);
+      if (m.kind === 'p') { // a place found on the journey: ringed in pencil, named in his hand
+        if (!WORLDSHEET) continue;
+        pen(Array.from({ length: 12 }, (_, n) => [X + Math.cos(n / 10 * 6.6) * 5, Y + Math.sin(n / 10 * 6.6) * 4.5]));
+        if (m.label) note(m.label, X, Y, 5);
+        continue;
+      }
       if (m.kind === 'o') pen(Array.from({ length: 14 }, (_, n) => [X + Math.cos(n / 12 * 6.6) * 7, Y + Math.sin(n / 12 * 6.6) * 6]));
       else { pen([[X - 6, Y - 6], [X + 6, Y + 6]]); pen([[X + 6, Y - 6], [X - 6, Y + 6]]); }
       if (m.label) note(m.label, X, Y, 5);
@@ -408,6 +421,198 @@ export class CartoMap {
       g.restore(); g.globalAlpha = 1;
     }
   }
+  // ---------------------------------------------------------------- the Crown's map of all Eirn
+  drawWorldBase() {
+    const c = document.createElement('canvas'); c.width = CW; c.height = CH;
+    const g = c.getContext('2d');
+    const rnd = mulberry32(23);
+    const jit = (x, y, k = 1) => [(vnoise(x * 0.09, y * 0.09) - 0.5) * 1.6 * k, (vnoise(x * 0.09 + 31, y * 0.09 - 17) - 0.5) * 1.6 * k];
+    const N = GW * GH;
+    const H = new Float32Array(N), E = new Float32Array(N), F = new Float32Array(N), Mm = new Float32Array(N);
+    for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) {
+      const x = X0 + i * SG * S, z = Z0 + j * SG * S, k = j * GW + i;
+      H[k] = terrainHeight(x, z);
+      E[k] = lakeDistWorld(x, z);
+      F[k] = E[k] < 1.07 ? 0 : forestDensity(x, z);
+      Mm[k] = mountainMask(x, z);
+    }
+    const bil = (A, X, Y) => {
+      const gx = Math.max(0, Math.min(GW - 1.001, X / SG)), gy = Math.max(0, Math.min(GH - 1.001, Y / SG));
+      const i = gx | 0, j = gy | 0, fx = gx - i, fy = gy - j, k = j * GW + i;
+      return (A[k] * (1 - fx) + A[k + 1] * fx) * (1 - fy) + (A[k + GW] * (1 - fx) + A[k + GW + 1] * fx) * fy;
+    };
+    // paper, with a cold wash on the high ground and the waters
+    const img = g.createImageData(CW, CH), d = img.data;
+    for (let y = 0; y < CH; y++) for (let x = 0; x < CW; x++) {
+      const o = (y * CW + x) * 4;
+      const edgeN = vnoise(x * 0.06 + y * 0.002, y * 0.06 + x * 0.001) * 7 + vnoise(x * 0.35, y * 0.35) * 2;
+      const ex = Math.min(x, CW - 1 - x, y, CH - 1 - y) - edgeN;
+      if (ex < 2) { d[o + 3] = 0; continue; }
+      const n1 = vnoise(x * 0.004, y * 0.004), n2 = vnoise(x * 0.02 + 5, y * 0.02), n3 = vnoise(x * 0.5, y * 0.5);
+      let r = 220, gg = 208, b = 180;
+      const tone = (n1 - 0.5) * 22 + (n2 - 0.5) * 8 + (n3 - 0.5) * 6;
+      r += tone; gg += tone * 0.95; b += tone * 0.8;
+      const age = Math.max(0, 1 - ex / 70);
+      r -= age * age * 40; gg -= age * age * 48; b -= age * age * 58;
+      if (ex < 5) { r -= 25; gg -= 30; b -= 36; }
+      const hi = Math.min(1, Math.max(0, (bil(H, x, y) - 60) / 140)) * 0.16;
+      r = r * (1 - hi) + 150 * hi; gg = gg * (1 - hi) + 150 * hi; b = b * (1 - hi) + 150 * hi;
+      const e = bil(E, x, y);
+      if (e < 1.0) { const k = 0.12 + Math.max(0, 1 - (1 - e) / 0.06) * 0.08; r = r * (1 - k) + 92 * k; gg = gg * (1 - k) + 120 * k; b = b * (1 - k) + 140 * k; }
+      d[o] = r; d[o + 1] = gg; d[o + 2] = b; d[o + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    for (let i = 0; i < 110; i++) { const x = 20 + rnd() * (CW - 40), y = 20 + rnd() * (CH - 40), r = 0.6 + rnd() * rnd() * 4; g.fillStyle = `rgba(120,80,40,${0.07 + rnd() * 0.14})`; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); }
+    const line = (pts, w, col, a = 1) => {
+      g.strokeStyle = col; g.globalAlpha = a; g.lineWidth = w; g.lineCap = 'round'; g.lineJoin = 'round';
+      g.beginPath(); pts.forEach(([x, y], n) => { const [jx, jy] = jit(x, y); n ? g.lineTo(x + jx, y + jy) : g.moveTo(x + jx, y + jy); }); g.stroke(); g.globalAlpha = 1;
+    };
+    const SEGS = { 1: [[3, 0]], 2: [[0, 1]], 3: [[3, 1]], 4: [[1, 2]], 5: [[3, 0], [1, 2]], 6: [[0, 2]], 7: [[3, 2]], 8: [[2, 3]], 9: [[2, 0]], 10: [[0, 1], [2, 3]], 11: [[2, 1]], 12: [[1, 3]], 13: [[1, 0]], 14: [[0, 3]] };
+    const contour = (A, level, w, col, a) => {
+      g.strokeStyle = col; g.globalAlpha = a; g.lineWidth = w; g.lineCap = 'round'; g.beginPath();
+      for (let j = 0; j < GH - 1; j++) for (let i = 0; i < GW - 1; i++) {
+        const k = j * GW + i, v0 = A[k] - level, v1 = A[k + 1] - level, v2 = A[k + GW + 1] - level, v3 = A[k + GW] - level;
+        const idx = (v0 > 0 ? 1 : 0) | (v1 > 0 ? 2 : 0) | (v2 > 0 ? 4 : 0) | (v3 > 0 ? 8 : 0);
+        if (idx === 0 || idx === 15) continue;
+        const X = i * SG, Y = j * SG;
+        const ed = [[X + SG * v0 / (v0 - v1), Y], [X + SG, Y + SG * v1 / (v1 - v2)], [X + SG * v3 / (v3 - v2), Y + SG], [X, Y + SG * v0 / (v0 - v3)]];
+        for (const [p, q] of SEGS[idx]) { const [ax, ay] = ed[p], [bx, by] = ed[q]; g.moveTo(ax, ay); g.lineTo(bx, by); }
+      }
+      g.stroke(); g.globalAlpha = 1;
+    };
+    for (let h = 20; h < 400; h += 20) contour(H, h + 0.01, h % 100 === 0 ? 0.9 : 0.55, SEPIA, h % 100 === 0 ? 0.42 : 0.18);
+    // hachures down every steep side
+    for (let y = 40; y < CH - 40; y += 5) for (let x = 40 + (y % 10 ? 2.5 : 0); x < CW - 40; x += 5) {
+      const xx = x + (rnd() - 0.5) * 2.5, yy = y + (rnd() - 0.5) * 2.5;
+      if (bil(E, xx, yy) < 1.05) continue;
+      const hx = (bil(H, xx + 4, yy) - bil(H, xx - 4, yy)) / (8 * S), hy = (bil(H, xx, yy + 4) - bil(H, xx, yy - 4)) / (8 * S);
+      const sl = Math.hypot(hx, hy);
+      if (sl < 0.14) continue;
+      const L = Math.min(8, 2 + sl * 7), ux = -hx / sl, uy = -hy / sl;
+      g.strokeStyle = SEPIA; g.globalAlpha = Math.min(0.75, 0.12 + sl * 0.6); g.lineWidth = Math.min(1.2, 0.45 + sl * 0.6);
+      g.beginPath(); g.moveTo(xx, yy); g.lineTo(xx + ux * L, yy + uy * L); g.stroke();
+    }
+    g.globalAlpha = 1;
+    // the waters: shore lines, lining, rivers in ink
+    [[0.99, 0.5], [0.97, 0.32], [0.94, 0.2], [0.9, 0.12]].forEach(([lv, a]) => contour(E, lv, 0.7, '#4a5a66', a));
+    contour(E, 1.0, 1.6, INK, 0.9);
+    for (const R of RIVERS) {
+      const pts = []; for (let s = 0; s <= R.L; s += 12) { const [x, z] = R.at(s); pts.push([px(x), pz(z)]); }
+      line(pts, Math.max(1.2, R.w / S * 0.9), '#4a5a66', 0.75); line(pts, 0.6, INK, 0.7);
+    }
+    // forest: small massed conifers where it is thick; peaks drawn in the old way on the mountains
+    const labels = [];
+    const free = (x, y) => !labels.some(([a, b, w, h]) => x > a && x < a + w && y > b && y < b + h);
+    labels.push([40, 40, 640, 110], [CW - 175, 52, 130, 130], [40, CH - 105, 420, 60], [CW - 420, CH - 90, 380, 50]);
+    const REG = [['THE IRON MOUNTAINS', 20, -1120, 17, 6], ['THE GREAT NORTHERN FOREST', -120, -560, 15, 4], ['THE WHITE PLAINS', 760, 220, 16, 5], ['THE LAKELANDS', 700, -300, 15, 4], ['THE WITCHES\' WILDS', -760, -330, 15, 4], ['THE OLD KINGDOM', 120, 950, 16, 5], ['THE BORDER COUNTRY', 40, 120, 12, 3]];
+    for (const [t, x, z, sz, sp] of REG) { const w = t.length * (sz * 0.72 + sp); labels.push([px(x) - w / 2 - 6, pz(z) - sz - 6, w + 12, sz + 14]); }
+    const trees = [];
+    for (let y = 44; y < CH - 34; y += 7) for (let x = 44; x < CW - 34; x += 6) {
+      const xx = x + (rnd() - 0.5) * 5, yy = y + (rnd() - 0.5) * 5;
+      const f = bil(F, xx, yy), m = bil(Mm, xx, yy);
+      if (f < 0.25 || m > 0.55 || !free(xx, yy)) continue;
+      if (rnd() > f * 0.55) continue;
+      trees.push([xx, yy, 4 + rnd() * 3]);
+    }
+    trees.sort((a, b) => a[1] - b[1]);
+    for (const [x, y, h] of trees) {
+      const w = h * 0.36;
+      g.fillStyle = INK; g.globalAlpha = 0.22; g.beginPath(); g.moveTo(x, y - h); g.lineTo(x + w, y); g.lineTo(x, y); g.closePath(); g.fill();
+      g.globalAlpha = 0.65; g.strokeStyle = INK; g.lineWidth = 0.6;
+      g.beginPath(); g.moveTo(x - w, y); g.lineTo(x, y - h); g.lineTo(x + w, y); g.moveTo(x, y); g.lineTo(x, y + h * 0.2); g.stroke();
+    }
+    g.globalAlpha = 1;
+    const peaks = [];
+    for (let y = 50; y < CH - 40; y += 22) for (let x = 50; x < CW - 40; x += 20) {
+      const xx = x + (rnd() - 0.5) * 14, yy = y + (rnd() - 0.5) * 14;
+      if (bil(Mm, xx, yy) < 0.7 || !free(xx, yy) || bil(H, xx, yy) < 90) continue;
+      peaks.push([xx, yy, 10 + rnd() * 8 + Math.min(10, bil(H, xx, yy) / 30)]);
+    }
+    peaks.sort((a, b) => a[1] - b[1]);
+    for (const [x, y, h] of peaks) {
+      const w = h * 0.7;
+      g.fillStyle = PAPER; g.globalAlpha = 0.9; g.beginPath(); g.moveTo(x - w, y); g.lineTo(x - w * 0.1, y - h); g.lineTo(x + w, y); g.closePath(); g.fill();
+      g.globalAlpha = 0.8; g.strokeStyle = INK; g.lineWidth = 0.8; g.beginPath(); g.moveTo(x - w, y); g.lineTo(x - w * 0.1, y - h); g.lineTo(x + w, y); g.stroke();
+      g.globalAlpha = 0.5; g.lineWidth = 0.6; g.beginPath(); for (let k = 1; k < 6; k++) { const t = k / 6; g.moveTo(x - w * 0.1 + w * 1.1 * t * 0.9, y - h * (1 - t)); g.lineTo(x - w * 0.1 + w * 0.5 * t, y - h * (1 - t) + h * 0.25 * t); } g.stroke();
+    }
+    g.globalAlpha = 1;
+    // roads in double line, the border country's own lanes too
+    const road = (pts) => {
+      const P = pts.map(([x, z]) => [px(x), pz(z)]);
+      const off = (sd) => P.map(([x, y], n) => { const [x0, y0] = P[Math.max(0, n - 1)], [x1, y1] = P[Math.min(P.length - 1, n + 1)]; const Ln = Math.hypot(x1 - x0, y1 - y0) || 1; return [x + (-(y1 - y0) / Ln) * sd, y + ((x1 - x0) / Ln) * sd]; });
+      g.fillStyle = PAPER; g.globalAlpha = 0.9; g.beginPath(); [...off(-2.2), ...off(2.2).reverse()].forEach(([x, y], n) => n ? g.lineTo(x, y) : g.moveTo(x, y)); g.fill(); g.globalAlpha = 1;
+      line(off(-1.8), 0.7, INK, 0.85); line(off(1.8), 0.7, INK, 0.85);
+    };
+    for (const R of Object.values(ROADS)) road(R.pts);
+    road(PATH);
+    // places: small ink marks, unnamed until someone has been there
+    for (const p of PLACES) {
+      const X = px(p.x), Y = pz(p.z);
+      g.strokeStyle = INK; g.fillStyle = INK; g.lineWidth = 0.9; g.globalAlpha = 0.85;
+      if (['harrow', 'woodcutter', 'ferry', 'stillwater', 'witch'].includes(p.id)) { g.fillStyle = PAPER; g.fillRect(X - 3.5, Y - 3, 7, 6); g.strokeRect(X - 3.5, Y - 3, 7, 6); }
+      else if (['greyspire', 'fort', 'gate'].includes(p.id)) { g.fillRect(X - 2, Y - 6, 4, 8); g.fillRect(X - 3.5, Y - 7, 7, 2); }
+      else { g.beginPath(); g.arc(X, Y, 2.2, 0, 7); g.fill(); }
+      g.globalAlpha = 1;
+    }
+    // Hollow and the border cabin
+    { const H0 = LAYOUT.hollow; g.fillStyle = INK; for (const a of [0.85, 1.6, 2.35, 3.95, 4.7, 5.45]) g.fillRect(px(H0.x + Math.sin(a) * 16) - 2, pz(H0.z + Math.cos(a) * 16) - 2, 4, 4); }
+    g.fillStyle = INK; g.fillRect(px(LAYOUT.cabin.x) - 3, pz(LAYOUT.cabin.z) - 3, 6, 6);
+    // lettering
+    const letter = (txt, x, y, { size = 14, style = 'italic', spacing = 0, col = INK, align = 'center', halo = true, rot = 0 } = {}) => {
+      g.font = `${style} ${size}px ${FONT}`; g.textAlign = 'left';
+      const ws = [...txt].map((ch) => g.measureText(ch).width + spacing);
+      const W = ws.reduce((sm, v) => sm + v, 0) - spacing;
+      let cx = align === 'center' ? -W / 2 : align === 'right' ? -W : 0;
+      g.save(); g.translate(x, y); g.rotate(rot);
+      [...txt].forEach((ch, n) => {
+        g.save(); g.translate(cx, (rnd() - 0.5) * size * 0.07); g.rotate((rnd() - 0.5) * 0.07);
+        if (halo) { g.strokeStyle = 'rgba(220,207,178,0.85)'; g.lineWidth = 3.5; g.lineJoin = 'round'; g.strokeText(ch, 0, 0); }
+        g.fillStyle = col; g.globalAlpha = 0.8 + rnd() * 0.18; g.fillText(ch, 0, 0); g.globalAlpha = 1;
+        g.restore(); cx += ws[n];
+      });
+      g.restore();
+    };
+    letter('THE KINGDOM OF EIRN', 58, 82, { size: 30, style: 'normal', spacing: 5, align: 'left', halo: false });
+    line([[58, 96], [330, 94], [660, 96]], 1, INK, 0.8);
+    letter('as far as the Crown\'s surveyors went, and came back', 58, 118, { size: 13, align: 'left', halo: false, col: SEPIA });
+    const R0 = (name, x, z, size = 15, sp = 4) => letter(name, px(x), pz(z), { size, style: 'normal', spacing: sp, col: SEPIA });
+    for (const r of REG) R0(...r);
+    for (const L of LAKES) letter(L.name, px(L.x), pz(L.z) + 4, { size: 12, col: '#2b3a46' });
+    letter('Long Lake', px(LAYOUT.lake.x), pz(LAYOUT.lake.z) + 4, { size: 12, col: '#2b3a46' });
+    letter('the Ashen', px(395), pz(-330), { size: 11, col: '#2b3a46', rot: -1.0 });
+    letter('Hollow', px(LAYOUT.hollow.x) + 14, pz(LAYOUT.hollow.z) + 4, { size: 12, align: 'left' });
+    letter('the north road', px(-40), pz(-420), { size: 11, rot: -Math.PI / 2 + 0.1 });
+    letter('the east road', px(700), pz(110), { size: 11 });
+    letter('the south road', px(-10), pz(560), { size: 11, rot: -Math.PI / 2 });
+    { // compass rose
+      const cx = CW - 112, cy = 118, R = 46;
+      line(Array.from({ length: 41 }, (_, n) => [cx + Math.cos(n / 40 * 6.283) * (R - 14), cy + Math.sin(n / 40 * 6.283) * (R - 14)]), 0.8, INK, 0.8);
+      g.strokeStyle = INK; g.lineWidth = 0.8;
+      for (let k = 0; k < 8; k++) {
+        const a = k * Math.PI / 4 - Math.PI / 2, L = k % 2 ? R * 0.55 : R, wv = k % 2 ? 4 : 6;
+        const tx = cx + Math.cos(a) * L, ty = cy + Math.sin(a) * L;
+        const rx = cx + Math.cos(a + Math.PI / 4) * wv, ry = cy + Math.sin(a + Math.PI / 4) * wv, lx = cx + Math.cos(a - Math.PI / 4) * wv, ly = cy + Math.sin(a - Math.PI / 4) * wv;
+        g.fillStyle = INK; g.globalAlpha = 0.85; g.beginPath(); g.moveTo(cx, cy); g.lineTo(rx, ry); g.lineTo(tx, ty); g.closePath(); g.fill();
+        g.globalAlpha = 1; g.beginPath(); g.moveTo(cx, cy); g.lineTo(lx, ly); g.lineTo(tx, ty); g.lineTo(rx, ry); g.closePath(); g.stroke();
+      }
+      letter('N', cx, cy - R - 7, { size: 18, style: 'normal', halo: false });
+    }
+    { // scale: a league in four parts (a league here being some three thousand yards)
+      const x0 = 62, y0 = CH - 72, seg = 685 / S;
+      for (let k = 0; k < 4; k++) { g.fillStyle = k % 2 ? PAPER : INK; g.globalAlpha = 0.85; g.fillRect(x0 + k * seg / 4, y0, seg / 4, 4); }
+      g.globalAlpha = 1; g.strokeStyle = INK; g.lineWidth = 0.8; g.strokeRect(x0, y0, seg, 4);
+      letter('0', x0, y0 - 6, { size: 11, halo: false }); letter('one league', x0 + seg + 10, y0 + 5, { size: 11, halo: false, align: 'left' });
+    }
+    letter('copied from the Crown survey of the ninth winter of Odran', CW - 60, CH - 56, { size: 14, align: 'right', halo: false, col: SEPIA });
+    line([[30, 30], [CW - 30, 31], [CW - 31, CH - 30], [31, CH - 31], [30, 30]], 1.4, INK, 0.85);
+    line([[36, 36], [CW - 36, 37], [CW - 37, CH - 36], [37, CH - 37], [36, 36]], 0.6, INK, 0.7);
+    for (const [ax, ay, bx, by] of [[CW / 2, 4, CW / 2 + 3, CH - 4], [4, CH / 2, CW - 4, CH / 2 - 2]]) {
+      g.strokeStyle = 'rgba(245,236,214,0.5)'; g.lineWidth = 3; g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.stroke();
+      g.strokeStyle = 'rgba(90,64,40,0.18)'; g.lineWidth = 1.2; g.beginPath(); g.moveTo(ax + 2, ay + 2); g.lineTo(bx + 2, by + 2); g.stroke();
+    }
+    this.base = c;
+  }
+
   // ---- the mini map: a round window on the sheet, north up, centred on him
   mini(el, marks, player, heading, now, target) {
     if (!this.sheet) { this.sheet = document.createElement('canvas'); this.sheet.width = CW; this.sheet.height = CH; }
@@ -416,7 +621,7 @@ export class CartoMap {
     const dpr = Math.min(2, devicePixelRatio || 1), size = Math.round(el.clientWidth * dpr);
     if (el.width !== size || el.height !== size) { el.width = size; el.height = size; }
     const g = el.getContext('2d');
-    const R = 70; // metres from centre to rim
+    const R = this.miniR; // metres from centre to rim
     const k = size / (2 * R / S);
     g.save();
     g.clearRect(0, 0, size, size);

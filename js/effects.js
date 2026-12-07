@@ -2,9 +2,9 @@
 // during gusts, chimney smoke, drifting fog banks, light halos, footprints
 // that slowly fill with snow, kicked-up snow and fireplace embers.
 import * as THREE from 'three';
-import { G } from './shaders.js?v=1796680458';
-import { mulberry32, clamp } from './util.js?v=1796680458';
-import { terrainHeight, terrainNormal, LAYOUT, PATH, clearingMask } from './terrain.js?v=1796680458';
+import { G } from './shaders.js?v=1796684458';
+import { mulberry32, clamp } from './util.js?v=1796684458';
+import { terrainHeight, terrainNormal, LAYOUT, PATH, clearingMask } from './terrain.js?v=1796684458';
 
 // ------------------------------------------------------------------ snowfall
 function snowLayer({ count, box, sizeMin, sizeMax, speedMin, speedMax, alpha, seed, ground = false }) {
@@ -141,7 +141,8 @@ export class Atmosphere {
   // ------------------------------------------------------------ smoke
   initSmoke(sources) {
     this.smokeSources = sources;
-    const N = 70 * Math.max(1, sources.length);
+    // room for the chimneys of the wider world too (they borrow the same pool)
+    const N = 70 * Math.max(1, sources.length) + 420;
     this.smoke = { N, p: new Float32Array(N * 3), v: new Float32Array(N * 3), age: new Float32Array(N).fill(1e9), life: new Float32Array(N), size: new Float32Array(N), next: 0, acc: sources.map(() => 0) };
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(this.smoke.p, 3));
@@ -173,6 +174,7 @@ export class Atmosphere {
   updateSmoke(dt, wind) {
     const S = this.smoke;
     this.smokeSources.forEach((src, si) => {
+      if (src.active === false) return;
       S.acc[si] += dt * 4.5 * src.rate;
       while (S.acc[si] > 1) {
         S.acc[si] -= 1;
@@ -204,6 +206,16 @@ export class Atmosphere {
     g.attributes.aSize.needsUpdate = true;
   }
 
+  addSmoke(src) { this.smokeSources.push(src); this.smoke.acc.push(0); return src; }
+  addHalo(h) {
+    const m = new THREE.SpriteMaterial({ map: this.T.glow, color: new THREE.Color(h.color), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: h.strength, fog: false });
+    const s = new THREE.Sprite(m);
+    s.position.copy(h.pos); s.scale.setScalar(h.size); s.renderOrder = 6;
+    this.scene.add(s);
+    const e = { sprite: s, base: h.strength, flicker: !!h.flicker, seed: Math.random() * 10 };
+    this.halos.push(e);
+    return e;
+  }
   // ------------------------------------------------------------ halos (fake bloom)
   initHalos(halos) {
     this.halos = halos.map((h) => {

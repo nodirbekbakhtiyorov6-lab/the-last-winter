@@ -1,25 +1,27 @@
 // THE LAST WINTER — boot, renderer, game loop, player controller, camera.
 import * as THREE from 'three';
-import { G, SUN_DIR, patchFogChunks, createSkyMaterial, createPostMaterial } from './shaders.js?v=1796680458';
-import { createTextures } from './textures.js?v=1796680458';
-import { buildTerrain, terrainHeight, iceAt, openWaterAt, lakeDist, LAYOUT, PATH } from './terrain.js?v=1796680458';
-import { Lake } from './lake.js?v=1796680458';
-import { buildForest } from './trees.js?v=1796680458';
-import { buildProps } from './props.js?v=1796680458';
-import { buildSettlement } from './cabin.js?v=1796680458';
-import { Physics } from './physics.js?v=1796680458';
-import { Traveler } from './character.js?v=1796680458';
-import { Cloak } from './cloth.js?v=1796680458';
-import { DeepSnow } from './snow.js?v=1796680458';
-import { Reindeer } from './reindeer.js?v=1796680458';
-import { Wildlife } from './wildlife.js?v=1796680458';
-import { Story, NOTES } from './story.js?v=1796680458';
-import { CartoMap } from './map.js?v=1796680458';
-import { Combat } from './combat.js?v=1796680458';
-import { Atmosphere } from './effects.js?v=1796680458';
-import { Soundscape } from './audio.js?v=1796680458';
-import { Input } from './input.js?v=1796680458';
-import { clamp, damp, angleDiff, lerp, smoothstep } from './util.js?v=1796680458';
+import { G, SUN_DIR, patchFogChunks, createSkyMaterial, createPostMaterial } from './shaders.js?v=1796684458';
+import { createTextures } from './textures.js?v=1796684458';
+import { buildTerrain, terrainHeight, iceAt, openWaterAt, lakeDist, LAYOUT, PATH, WORLD, regionAt, REGION_NAMES, plainsMask } from './terrain.js?v=1796684458';
+import { Lake } from './lake.js?v=1796684458';
+import { buildForest } from './trees.js?v=1796684458';
+import { buildProps } from './props.js?v=1796684458';
+import { buildSettlement } from './cabin.js?v=1796684458';
+import { Physics } from './physics.js?v=1796684458';
+import { Traveler } from './character.js?v=1796684458';
+import { Cloak } from './cloth.js?v=1796684458';
+import { DeepSnow } from './snow.js?v=1796684458';
+import { Reindeer } from './reindeer.js?v=1796684458';
+import { Wildlife } from './wildlife.js?v=1796684458';
+import { Story, NOTES } from './story.js?v=1796684458';
+import { CartoMap } from './map.js?v=1796684458';
+import { CartoMap as WorldMap, SHEET as WSHEET } from './map.js?v=1796684458&sheet=world';
+import { Combat } from './combat.js?v=1796684458';
+import { Atmosphere } from './effects.js?v=1796684458';
+import { buildWorld } from './world.js?v=1796684458';
+import { Soundscape } from './audio.js?v=1796684458';
+import { Input } from './input.js?v=1796684458';
+import { clamp, damp, angleDiff, lerp, smoothstep } from './util.js?v=1796684458';
 
 patchFogChunks();
 
@@ -111,7 +113,8 @@ const T = createTextures();
 const physics = new Physics();
 const forest = buildForest(T, Q, physics);
 scene.add(forest.group);
-const terrain = buildTerrain(T, forest.treeShade, Q.nseg);
+const terrain = buildTerrain(T, forest.treeShade, Q.nseg, { loadR: tier === 'high' ? 320 : tier === 'mid' ? 270 : 230 });
+terrain.prime({ x: LAYOUT.start.x, z: LAYOUT.start.z });
 scene.add(terrain.group);
 const lake = new Lake(!Q.refl, Q.refl);
 scene.add(lake.group);
@@ -135,6 +138,9 @@ function showDeer(on) {
   const i = settlement.interact.indexOf(deer.interact);
   if (on && i < 0) settlement.interact.push(deer.interact);
   if (!on && i >= 0) settlement.interact.splice(i, 1);
+  const j = settlement.interact.indexOf(deer.sledInteract);
+  if (on && j < 0) settlement.interact.push(deer.sledInteract);
+  if (!on && j >= 0) settlement.interact.splice(j, 1);
 }
 showDeer(false);
 const cloak = new Cloak(hero, hero.M.cloak);
@@ -148,6 +154,17 @@ const combat = new Combat({ scene, physics, deep, audio, atmo, camera });
 const story = new Story({ scene, T, deep, settlement, physics, audio, camera, combat, toast: (t, d) => showToast(t, d), openNote: (id) => openNote(id), openMap: () => openMap(), get player() { return P.pos; },
   time: () => time, tut: (h) => setTut(h), warm: () => { warmth = 1; BODY.cold = Math.max(0, BODY.cold - 0.25); }, setTalking: (on, at) => setTalking(on, at) });
 const cmap = new CartoMap();
+const cmapW = new WorldMap();
+// the border-country sheet while you are on it, the Crown's map of Eirn beyond
+let onHomeSheet = true;
+const homeSheet = (p) => { const m = onHomeSheet ? 0 : 25; return (onHomeSheet = p.x > -240 + 30 - m && p.x < 300 - 30 + m && p.z > -300 + 30 - m && p.z < 200 - 30 + m); };
+const allMarks = () => [...story.mapMarks(), ...world.marks()];
+// the wider world: places on the old roads, frozen rivers and lakes, the ground clutter of every region
+const world = buildWorld({ T, physics, settlement, atmo, quality: Q, lake, scene, story, toast: (t, d) => showToast(t, d),
+  discovered: (p) => { showToast(`Discovered: ${p.name}`, 4.5); audio.pencil?.(); },
+  regionChanged: (r, name) => { if (state === 'play') showToast(name, 3.2); } });
+scene.add(world.group);
+story.extraJournal = () => world.placesHTML();
 { const c0 = deep.clear.bind(deep); deep.clear = () => { c0(); wildlife.placed && wildlife.relayTracks(); story.restamp(); }; }
 // the trail map follows the player: re-lay the story's old tracks when it moves
 { const r0 = deep.recenter.bind(deep); deep.recenter = (p) => { r0(p); story.restamp(); }; }
@@ -209,6 +226,7 @@ let warmth = 0;
 // Later, storms roll in now and then.
 const tmpC = new THREE.Color();
 const weather = { storm: 1, target: 1, hold: 1e9, aurora: 0, auroraOn: false, nextStorm: 200 + Math.random() * 120, rate: 1 / 35 };
+const REGIONFOG = { k: 0 };
 function updateWeather(dt) {
   if (state === 'play' || state === 'reading') CLOCK.h = (CLOCK.h + dt * CLOCK.rate) % 24;
   [CLOCK.night, CLOCK.day] = dayFactors(CLOCK.h);
@@ -247,7 +265,9 @@ function updateWeather(dt) {
   tmpC.copy(FOG_STORM).multiplyScalar(1 - night * 0.6);
   FOG.lerp(tmpC, st).lerp(FOG_NIGHT, au * 0.25);
   scene.fog.color.copy(FOG);
-  scene.fog.density = 0.0078 + st * st * 0.031 - day * 0.0015;
+  // the air is clearer out on the open plains and up on the high ground: long views (calm weather only)
+  REGIONFOG.k = damp(REGIONFOG.k, (plainsMask(P.pos.x, P.pos.z) * 0.22 + smoothstep(35, 140, P.pos.y) * 0.32) * (1 - st), 0.5, dt);
+  scene.fog.density = (0.0078 - day * 0.0015) * (1 - REGIONFOG.k) + st * st * 0.031;
   hemi.color.copy(HEMI_SKY).lerp(HEMI_NIGHT, night * 0.8).lerp(HEMI_AURORA, au * 0.4);
   hemi.groundColor.copy(GROUND).lerp(GROUND_NIGHT, night * 0.8);
   hemi.intensity = 1.8 + day * 0.35 - night * 0.75;
@@ -299,6 +319,7 @@ function showToast(text, dur = 4) {
 // ------------------------------------------------------------------ sleep
 const SLEEP = { t: 0, fade: 1, woke: false };
 function startSleep() {
+  if (DRIVE.on) stopDrive();
   // at night you sleep until morning; in the daytime you only doze a while
   if (!story.canSleep()) { showToast('Not with that knocking.', 3.5); return; }
   SLEEP.night = CLOCK.h >= 18 || CLOCK.h < 5;
@@ -682,6 +703,7 @@ function continueGame() {
   ui.bars.classList.add('off');
   FAINT.done = true;
   showDeer(true);
+  try { const sv = JSON.parse(localStorage.getItem('lw.sled') || 'null'); if (sv && sv.free) { deer.teleport(sv.x, sv.z, sv.h); deer.free = true; deer.home.set(sv.x, sv.z); } } catch (e) { /* no save */ }
   morningInCabin();
   CLOCK.h = 8.2;
   endFaint();
@@ -795,7 +817,7 @@ function updateMini(dt) {
   if (!show) return;
   if (goalEl.textContent !== story.objectiveText) goalEl.textContent = story.objectiveText;
   miniT -= dt; if (miniT > 0) return; miniT = 0.1;
-  cmap.mini(miniEl, story.mapMarks(), P.pos, P.heading, performance.now(), story.target());
+  (homeSheet(P.pos) ? cmap : cmapW).mini(miniEl, allMarks(), P.pos, P.heading, performance.now(), story.target());
 }
 ui.pixelBtn.addEventListener('click', () => {
   pixelMode = (pixelMode + 1) % PIXEL_MODES.length;
@@ -851,7 +873,7 @@ function openMap() {
   state = 'map';
   input.enabled = false;
   ui.prompt.classList.remove('on');
-  cmap.open(story.mapMarks(), P.pos, P.heading);
+  (homeSheet(P.pos) ? cmap : cmapW).open(allMarks(), P.pos, P.heading);
   if (document.pointerLockElement) document.exitPointerLock();
 }
 function closeMap() {
@@ -933,6 +955,52 @@ function updateBody(dt, indoor) {
   }
 }
 
+const HOMEVIS = { far: false };
+// ------------------------------------------------------------------ driving the sled
+const DRIVE = { on: false, hinted: (() => { try { return localStorage.getItem('lw.sledHint') === '1'; } catch (e) { return false; } })(), lookT: 0 };
+const canDrive = () => deer.group.visible && !deer.scripted && story.flags.noteR && !combat.active;
+function startDrive() {
+  DRIVE.on = true;
+  deer.driven = true; deer.free = true; deer.speed = 0;
+  deer.heading = deer.sledHeading();
+  audio.bell(0.6);
+  if (!DRIVE.hinted) {
+    DRIVE.hinted = true; try { localStorage.setItem('lw.sledHint', '1'); } catch (e) { /* private */ }
+    setTut(input.isTouch ? '<b>JOYSTICK</b> forward to urge her on, back to rein in, left and right to steer · <b>✋</b> to step off' : '<b>W</b> urge her on · <b>S</b> rein in · <b>A D</b> steer · <b>SPACE</b> brake · <b>E</b> step off');
+    setTimeout(() => setTut(''), 9000);
+  } else showToast('You step onto the runners and take the reins.', 2.5);
+}
+function stopDrive() {
+  const [x, z] = deer.dismountSpot();
+  deer.park();
+  DRIVE.on = false;
+  audio.runner?.(0);
+  P.pos.set(x, physics.groundHeight(x, z), z); P.vel.set(0, 0, 0); P.vy = 0; P.grounded = true;
+  try { localStorage.setItem('lw.sled', JSON.stringify({ x: deer.pos.x, z: deer.pos.y, h: deer.heading, free: deer.free })); } catch (e) { /* private */ }
+}
+function updateDrive(dt, playing) {
+  if (!['play', 'paused', 'map', 'journal', 'reading'].includes(state)) { stopDrive(); return false; }
+  const mv = playing ? input.move : { x: 0, y: 0 };
+  deer.drive.thr = mv.y; deer.drive.steer = mv.x; deer.drive.brake = playing && input.keys?.has?.('Space');
+  deer.update(dt, time, P.pos, audio, atmo);
+  const prevH = P.heading;
+  deer.riderSpot(P.pos);
+  P.heading = deer.sledHeading();
+  P.vel.set(deer.vel.x, 0, deer.vel.y); P.vy = 0; P.grounded = true;
+  P.turnRate = damp(P.turnRate, angleDiff(prevH, P.heading) / Math.max(dt, 1e-4), 10, dt);
+  if (deer.bumped) { CAM.shake = Math.max(CAM.shake, deer.bumped * 0.5); BODY.stagger += (Math.random() < 0.5 ? -1 : 1) * deer.bumped * 0.6; deer.bumped = 0; }
+  // the camera swings in behind the sled while you drive, unless you are looking around
+  DRIVE.lookT = (Math.abs(input.look.dx) + Math.abs(input.look.dy) > 0.5) ? 1.6 : DRIVE.lookT - dt;
+  if (DRIVE.lookT <= 0 && Math.abs(deer.speed) > 0.8 && !CAM.fp) CAM.yaw += angleDiff(CAM.yaw, P.heading + Math.PI) * (1 - Math.exp(-dt * 1.8 * clamp(Math.abs(deer.speed) / 4, 0.3, 1)));
+  hero.root.position.copy(P.pos);
+  hero.root.rotation.y = P.heading;
+  hero.update(dt, bodyArgs({ speed: 0, grounded: true, vy: 0, turnRate: P.turnRate, gust: W.gust, time, landVy: 0, accel: deer.speed > 0.5 ? 0 : 0, lanternUp: false, swing: -1, dodge: 0 }, false, 99, 0));
+  ui.prompt.innerHTML = `<b>${input.isTouch ? '✋' : 'E'}</b> Step off the sled`;
+  ui.prompt.classList.toggle('on', playing);
+  if (playing && input.pressed('KeyE')) stopDrive();
+  return false;
+}
+
 function updatePlayer(dt) {
   const playing = state === 'play';
   // camera rotation
@@ -947,6 +1015,7 @@ function updatePlayer(dt) {
   }
   camFwd.set(-Math.sin(CAM.yaw), 0, -Math.cos(CAM.yaw));
   camRight.set(Math.cos(CAM.yaw), 0, -Math.sin(CAM.yaw));
+  if (DRIVE.on) return updateDrive(dt, playing);
 
   const mv = playing ? input.move : { x: 0, y: 0 };
   const running = playing && input.run;
@@ -1049,14 +1118,14 @@ function updatePlayer(dt) {
     if (!P.warnedIce) { P.warnedIce = true; showToast('The ice groans and flexes under your feet.', 3.5); audio.iceCrack(0.35); }
     if (openWaterAt(P.pos.x, P.pos.z, 0.45)) startFaint('drown');
   } else if (!openWaterAt(P.pos.x, P.pos.z, -6)) P.warnedIce = false;
-  // keep inside the world (the frozen lake stretches beyond the forest's edge)
-  const dx = P.pos.x - LAYOUT.center.x, dz = P.pos.z - LAYOUT.center.z;
-  const r = Math.hypot(dx, dz);
-  if (r > LAYOUT.playRadius && lakeDist(P.pos.x, P.pos.z) > 1.0) {
-    P.pos.x = LAYOUT.center.x + (dx / r) * LAYOUT.playRadius;
-    P.pos.z = LAYOUT.center.z + (dz / r) * LAYOUT.playRadius;
-    if (!P.warned) { showToast('The forest grows too dense to go on.'); P.warned = true; }
-  } else if (r < LAYOUT.playRadius - 6) P.warned = false;
+  // the edge of the world: the mountains ring the land (no wall in ordinary country)
+  {
+    const m = 30, cx = clamp(P.pos.x, WORLD.x0 + m, WORLD.x1 - m), cz = clamp(P.pos.z, WORLD.z0 + m, WORLD.z1 - m);
+    if (cx !== P.pos.x || cz !== P.pos.z) {
+      P.pos.x = cx; P.pos.z = cz;
+      if (!P.warned) { showToast('The mountains close in. There is no way on from here.'); P.warned = true; }
+    } else if (P.warned && P.pos.x > WORLD.x0 + m + 8 && P.pos.x < WORLD.x1 - m - 8 && P.pos.z > WORLD.z0 + m + 8 && P.pos.z < WORLD.z1 - m - 8) P.warned = false;
+  }
 
   const ground = physics.groundHeight(P.pos.x, P.pos.z, P.pos.y);
   P.vy -= 18 * dt;
@@ -1116,6 +1185,7 @@ function updatePlayer(dt) {
   let best = Infinity;
   for (const it of settlement.interact) {
     const d = Math.hypot(it.pos.x - P.pos.x, it.pos.z - P.pos.z);
+    if (it.id === 'sled' && !canDrive()) continue;
     if (d < it.radius && d < best && Math.abs(it.pos.y - (P.pos.y + 1)) < 1.6) { best = d; interactTarget = it; }
   }
   if (interactTarget && state === 'play') {
@@ -1135,6 +1205,8 @@ function updatePlayer(dt) {
         const lines = [`${who} leans into your mitten. Her winter coat is thick and warm.`, `${who} snorts a cloud of breath and nudges your pack, looking for lichen.`, `Frost glitters in her fur. The bells on her collar answer softly.`];
         showToast(lines[Math.floor(Math.random() * lines.length)], 5);
       }
+      else if (interactTarget.id === 'world') interactTarget.act();
+      else if (interactTarget.id === 'sled') startDrive();
       else if (interactTarget.id === 'fire') { warmth = 1; BODY.cold = Math.max(0, BODY.cold - 0.25); showToast('The fire crackles. For a moment, the cold forgets you.', 5); }
     }
   } else ui.prompt.classList.remove('on');
@@ -1283,7 +1355,7 @@ function frame() {
     cloak.update(dt, time, cloakWind.set(W.vec.x, W.vec.y).multiplyScalar(indoor ? 0.03 : 0.45), indoor ? 0 : W.gust, hero.root.position.y, BODY.snowRate);
   }
   settlement.update(dt, time, P.pos);
-  if (dt > 0 && deer.group.visible) deer.update(dt, time, P.pos, audio, atmo);
+  if (dt > 0 && deer.group.visible && !DRIVE.on) deer.update(dt, time, P.pos, audio, atmo);
   // light flicker
   for (const l of settlement.lights) {
     const f = l.fire ? (Math.sin(time * 13) * 0.4 + Math.sin(time * 7.3 + 1) * 0.35 + Math.random() * 0.25) : Math.sin(time * 3 + l.base) * 0.5 + Math.random() * 0.2;
@@ -1321,13 +1393,26 @@ function frame() {
   if (toastT > 0) { toastT -= dt; if (toastT <= 0) ui.toast.classList.remove('on'); }
 
   audio.update(dt, {
-    gust: W.gust, windSpeed: W.vec.length(), indoor: indoor ? 1 : 0, time, storm: weather.storm,
+    gust: W.gust, windSpeed: W.vec.length(), indoor: indoor ? 1 : 0, time, storm: weather.storm, region: world.regionNow() || 'home',
     fireDist: settlement.fireDist(P.pos),
     nearCabin: settlement.nearHouse(P.pos) < 12,
   });
 
   wildlife.update(dt, time, P.pos, camera, state !== 'sleeping');
   forest.update(P.pos);
+  world.update(P.pos, dt);
+  // far out in the world the border country's own clutter is lost in the snow: stop drawing it
+  {
+    const farHome = Math.hypot(P.pos.x - LAYOUT.center.x, P.pos.z - LAYOUT.center.z) > 430;
+    if (farHome !== HOMEVIS.far) {
+      HOMEVIS.far = farHome;
+      props.group.visible = !farHome;
+      for (const c of settlement.group.children) if (!c.isLight) c.visible = !farHome;
+      const sg = scene.getObjectByName('story'); if (sg) sg.visible = !farHome;
+    }
+  }
+  if (terrain.lastP && Math.hypot(P.pos.x - terrain.lastP.x, P.pos.z - terrain.lastP.z) > 90) terrain.prime(P.pos); else terrain.update(P.pos, state === 'play' ? 4 : 12);
+  terrain.lastP = { x: P.pos.x, z: P.pos.z };
   deep.update(dt, P.pos, 1 / 600 + weather.storm * weather.storm / 30);
   camera.updateMatrixWorld();
   lake.update(renderer, scene, camera, ipW, ipH, FOG, weather.storm);
@@ -1369,4 +1454,4 @@ requestAnimationFrame(() => {
 });
 
 // debug hooks for automated testing
-window.__game = { forest, combat, setTut, cmap, openMap, story, openJournal, continueGame, wildlife, showDeer, FAINT, startFaint, stranger, lake, deer, deep, CLOCK, startSleep, SLEEP, stats, P, CAM, weather, BODY, cloak, INTRO, startIntro, settlement, scene, hero, atmo, get state() { return state; }, begin, setPaused, physics, camera, renderer, input };
+window.__game = { DRIVE, startDrive, stopDrive, world, terrain, forest, combat, setTut, cmap, openMap, story, openJournal, continueGame, wildlife, showDeer, FAINT, startFaint, stranger, lake, deer, deep, CLOCK, startSleep, SLEEP, stats, P, CAM, weather, BODY, cloak, INTRO, startIntro, settlement, scene, hero, atmo, get state() { return state; }, begin, setPaused, physics, camera, renderer, input };

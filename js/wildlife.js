@@ -5,8 +5,8 @@
 // and then drop down to hop about on the snow. Every animal leaves tracks in
 // the deformable snow, and fresh animals arrive with a trail behind them.
 import * as THREE from 'three';
-import { terrainHeight, lakeDist, LAYOUT } from './terrain.js?v=1796680458';
-import { clamp, lerp, damp, angleDiff, smoothstep } from './util.js?v=1796680458';
+import { terrainHeight, lakeDist, LAYOUT, lakeDistWorld, worldIceAt, WORLD } from './terrain.js?v=1796684458';
+import { clamp, lerp, damp, angleDiff, smoothstep } from './util.js?v=1796684458';
 
 const SPH = new THREE.SphereGeometry(1, 10, 7);
 const CONE = new THREE.ConeGeometry(1, 1, 10, 1);
@@ -22,10 +22,10 @@ function grp(parent, x = 0, y = 0, z = 0) { const g = new THREE.Group(); g.posit
 
 // a place an animal may stand: dry land, away from the houses
 function okGround(x, z) {
-  if (lakeDist(x, z) < 1.04) return false;
+  if (lakeDist(x, z) < 1.04 || lakeDistWorld(x, z) < 1.04 || worldIceAt(x, z)) return false;
   const c = LAYOUT.cabin;
   if (Math.hypot(x - c.x, z - c.z) < 16) return false;
-  if (Math.hypot(x - LAYOUT.center.x, z - LAYOUT.center.z) > LAYOUT.playRadius + 30) return false;
+  if (x < WORLD.x0 + 60 || x > WORLD.x1 - 60 || z < WORLD.z0 + 60 || z > WORLD.z1 - 60) return false;
   return true;
 }
 

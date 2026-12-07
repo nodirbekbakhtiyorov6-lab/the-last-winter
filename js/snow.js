@@ -8,28 +8,22 @@
 // of displaced snow around every print. The coarse terrain is cut away
 // beneath it.
 import * as THREE from 'three';
-import { LAYOUT, PATH } from './terrain.js?v=1796680458';
-import { mulberry32 } from './util.js?v=1796680458';
-import { addSnowSparkle } from './shaders.js?v=1796680458';
+import { LAYOUT, PATH } from './terrain.js?v=1796684458';
+import { mulberry32 } from './util.js?v=1796684458';
+import { addSnowSparkle } from './shaders.js?v=1796684458';
 
 const DEPTH = 0.27; // metres of fresh powder a boot sinks through
 
 export class DeepSnow {
   constructor(renderer, terrain, textures, { low = false } = {}) {
     this.renderer = renderer;
-    const near = terrain.near;
-    const N = near.N; // vertices per side
-    this.grid = { N, x0: near.x0, z0: near.z0, cell: near.cell };
-
-    // ---- terrain samples: height + normal, and colour, per coarse vertex
-    const pos = near.mesh.geometry.attributes.position;
-    const nor = near.mesh.geometry.attributes.normal;
-    const col = near.mesh.geometry.attributes.color;
-    const hn = new Float32Array(N * N * 4), cc = new Float32Array(N * N * 4);
-    for (let i = 0; i < N * N; i++) {
-      hn[i * 4] = pos.getY(i); hn[i * 4 + 1] = nor.getX(i); hn[i * 4 + 2] = nor.getY(i); hn[i * 4 + 3] = nor.getZ(i);
-      cc[i * 4] = col.getX(i); cc[i * 4 + 1] = col.getY(i); cc[i * 4 + 2] = col.getZ(i); cc[i * 4 + 3] = 1;
-    }
+    // heights, normals and colours of the terrain lattice under the dense surface:
+    // a small window that the streamed terrain keeps centred on the traveller
+    this.win = terrain.win;
+    const N = this.win.N;
+    this.grid = { N, x0: this.win.x0, z0: this.win.z0, cell: this.win.cell };
+    const hn = this.win.hn, cc = this.win.cc;
+    this.winVer = this.win.version;
     const dt = (a) => { const t = new THREE.DataTexture(a, N, N, THREE.RGBAFormat, THREE.FloatType); t.needsUpdate = true; return t; };
     this.texHN = dt(hn); this.texC = dt(cc);
 
@@ -265,7 +259,16 @@ if ( max( abs( vSnowW.x - uPatch.x ), abs( vSnowW.z - uPatch.y ) ) < uHalf - 0.0
     this.O.set(nx, nz);
   }
 
+  syncWindow() {
+    const w = this.win;
+    if (w.version === this.winVer) return;
+    this.winVer = w.version;
+    this.texHN.image.data = w.hn; this.texHN.needsUpdate = true;
+    this.texC.image.data = w.cc; this.texC.needsUpdate = true;
+    this.U.uGrid.value.set(w.x0, w.z0, w.cell, w.N);
+  }
   update(dt, playerPos, fillRate) {
+    this.syncWindow();
     const st = this.step;
     const half = this.S / 2, lim = this.S * 0.27;
     if (Math.abs(playerPos.x - (this.O.x + half)) > lim || Math.abs(playerPos.z - (this.O.y + half)) > lim) this.recenter(playerPos);

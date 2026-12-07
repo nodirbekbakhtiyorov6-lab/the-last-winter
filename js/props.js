@@ -2,9 +2,9 @@
 // stumps, broken branches and soft snow mounds. Everything is instanced.
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from '../lib/BufferGeometryUtils.js';
-import { mulberry32, vnoise, clamp, smoothstep, distToPolyline } from './util.js?v=1796680458';
-import { terrainHeight, terrainNormal, clearingMask, meadowMask, lakeDist, keepClear, LAYOUT, PATH } from './terrain.js?v=1796680458';
-import { addWind } from './shaders.js?v=1796680458';
+import { mulberry32, vnoise, clamp, smoothstep, distToPolyline } from './util.js?v=1796684458';
+import { terrainHeight, terrainNormal, clearingMask, meadowMask, lakeDist, keepClear, LAYOUT, PATH } from './terrain.js?v=1796684458';
+import { addWind } from './shaders.js?v=1796684458';
 
 const BUILDINGS = () => [LAYOUT.cabin, LAYOUT.house2, LAYOUT.shed];
 function freeSpot(x, z, pathClear = 1.6, bClear = 6.5) {
@@ -18,7 +18,7 @@ function freeSpot(x, z, pathClear = 1.6, bClear = 6.5) {
 // Boulders: a finely subdivided sphere pushed into a weathered, stratified
 // stone (big lumps, flat fracture planes, small pits), smooth shaded, with
 // lichen, wet dark crevices and a soft cap of snow that follows the top.
-function rockGeometry(seed) {
+export function rockGeometry(seed) {
   const rng = mulberry32(seed);
   const g0 = new THREE.IcosahedronGeometry(1, 4);
   g0.deleteAttribute('uv'); g0.deleteAttribute('normal');
@@ -71,7 +71,7 @@ function rockGeometry(seed) {
   return g;
 }
 
-function crossQuad(w, h, n = 2) {
+export function crossQuad(w, h, n = 2) {
   const parts = [];
   for (let i = 0; i < n; i++) {
     const p = new THREE.PlaneGeometry(w, h);

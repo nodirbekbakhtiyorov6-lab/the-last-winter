@@ -1,8 +1,8 @@
 // Terrain: analytic height field (used both for the mesh and for physics),
 // the clearing, the trampled footpath and the layout of the vertical slice.
 import * as THREE from 'three';
-import { fbm, vnoise, smoothstep, lerp, distToPolyline, clamp } from './util.js?v=1796684458';
-import { addSnowSparkle, G } from './shaders.js?v=1796684458';
+import { fbm, vnoise, smoothstep, lerp, distToPolyline, clamp } from './util.js?v=1796686236';
+import { addSnowSparkle, G } from './shaders.js?v=1796686236';
 
 export const LAYOUT = {
   start: { x: -1.5, z: 15 },
@@ -243,7 +243,7 @@ export const PLACES = [
   { id: 'shelter', name: 'The Hunters\' Shelter', x: 120, z: -470, r: 10, region: 'forest' },
   { id: 'deadcamp', name: 'A Cold Camp', x: -260, z: -560, r: 12, region: 'forest' },
   { id: 'hand', name: 'The Grey Hand', x: 160, z: -640, r: 14, region: 'forest' },
-  { id: 'cave', name: 'Wolfden Cave', x: -150, z: -790, r: 12, region: 'mountains' },
+  { id: 'cave', name: 'Wolfden Cave', x: -20, z: -730, r: 12, region: 'mountains' },
   { id: 'gate', name: 'Odran\'s Gate', x: 2, z: -1000, r: 14, region: 'mountains' },
   { id: 'witch', name: 'The Hag\'s Rest', x: -690, z: -70, r: 18, region: 'wilds' },
   { id: 'circle', name: 'The Ring of Thorns', x: -560, z: -150, r: 15, region: 'wilds' },

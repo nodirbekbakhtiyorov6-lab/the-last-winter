@@ -6,14 +6,14 @@
 // around you.
 import * as THREE from 'three';
 import { mergeGeometries } from '../lib/BufferGeometryUtils.js';
-import { mulberry32, vnoise, clamp, lerp, smoothstep } from './util.js?v=1796684458';
+import { mulberry32, vnoise, clamp, lerp, smoothstep } from './util.js?v=1796686236';
 import {
   terrainHeight, terrainNormal, keepClear, roadDist, riverAt, riverLevel, lakeDistWorld, lakeShorePoint, forestDensity,
   plainsMask, mountainMask, wildsMask, ruinsMask, regionAt, REGION_NAMES, PLACES, LAKES, RIVERS, ROADS, WORLD, HOME_R, LAYOUT,
-} from './terrain.js?v=1796684458';
-import { rockGeometry, crossQuad } from './props.js?v=1796684458';
-import { addWind } from './shaders.js?v=1796684458';
-import { NOTES, ENTRIES } from './story.js?v=1796684458';
+} from './terrain.js?v=1796686236';
+import { rockGeometry, crossQuad } from './props.js?v=1796686236';
+import { addWind } from './shaders.js?v=1796686236';
+import { NOTES, ENTRIES } from './story.js?v=1796686236';
 
 // ------------------------------------------------------------------ what is written out there
 Object.assign(NOTES, {
@@ -587,12 +587,17 @@ export function buildWorld(ctx) {
     },
     // ---------------------------------------------------------------- Wolfden Cave
     cave(p) {
-      const S = makeSite(p.x, p.z, faceTo(p.x, p.z, ROADS.north.at(700)[0], ROADS.north.at(700)[1]), p.y);
+      const S = makeSite(p.x, p.z, faceTo(p.x, p.z, ROADS.north.at(710)[0], ROADS.north.at(710)[1]), p.y);
       // the mouth: a heap of great boulders round a dark gap, a short tunnel behind
-      const big = [[-4.5, -2, 3.2, 1.6], [4.5, -2, 3.0, 1.7], [-2.5, -5, 3.6, 1.4], [2.5, -5.5, 3.6, 1.5], [0, -4, 4.2, 1.2], [-6, -6, 3, 1.4], [6, -6.5, 3, 1.3], [0, -8, 4.5, 1.3]];
+      // two tall flanks hold up a lintel stone; the hill's bulk is heaped behind
+      const big = [[-3.0, -2.4, 2.8, 3.4], [3.0, -2.6, 2.8, 3.2], [-5.8, -4.5, 3.6, 2.6], [5.8, -5, 3.6, 2.4], [-2.8, -7.5, 4.6, 2.4], [2.8, -8, 4.6, 2.5], [0, -10, 5.5, 2.2], [-7.5, -8.5, 3.4, 1.4], [7.5, -9, 3.4, 1.3]];
       big.forEach(([lx, lz, sc, sy], i) => rock(S, lx, lz, sc, sy, i));
-      const roofR = rock(S, 0, -3.2, 3.4, 0.5, 4, false); roofR.position.y = S.gy(0, -3.2) + 2.7; roofR.scale.set(4.2, 1.6, 3.0);
-      const mouth = S.add(new THREE.PlaneGeometry(3.2, 3.0), M.black, 0, S.gy(0, -2.2) + 1.4, -2.0); mouth.castShadow = false;
+      const g0 = S.gy(0, -2.6);
+      const roofR = rock(S, 0, -3.0, 3.4, 0.5, 4, false); roofR.position.y = g0 + 3.4; roofR.scale.set(5.2, 1.5, 3.4);
+      // the throat: a black tunnel running into the hill behind the mouth
+      S.box(2.8, 3.2, 4.5, M.black, 0, g0 + 1.4, -5.0);
+      const mouth = S.add(new THREE.PlaneGeometry(2.8, 3.1), M.black, 0, g0 + 1.45, -2.75); mouth.castShadow = false;
+      S.add(new THREE.SphereGeometry(1, 9, 5, 0, Math.PI * 2, 0, Math.PI / 2), M.snow, 0, g0 - 0.15, -1.6).scale.set(1.6, 0.35, 1.0);
       for (let k = 0; k < 6; k++) S.add(new THREE.CylinderGeometry(0.03, 0.05, 0.5 + (k % 3) * 0.2, 4), MW.bone, -1 + k * 0.45, S.gy(0, 0) + 0.05, 0.5 + (k % 2) * 0.6, k, Math.PI / 2, 0);
       S.add(new THREE.SphereGeometry(0.16, 8, 6), MW.bone, 1.2, S.gy(1.2, 1.4) + 0.1, 1.4);
       S.solid(0, -3.6, 1.8, 0.5);

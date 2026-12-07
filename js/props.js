@@ -2,9 +2,9 @@
 // stumps, broken branches and soft snow mounds. Everything is instanced.
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from '../lib/BufferGeometryUtils.js';
-import { mulberry32, vnoise, clamp, smoothstep, distToPolyline } from './util.js?v=1796684458';
-import { terrainHeight, terrainNormal, clearingMask, meadowMask, lakeDist, keepClear, LAYOUT, PATH } from './terrain.js?v=1796684458';
-import { addWind } from './shaders.js?v=1796684458';
+import { mulberry32, vnoise, clamp, smoothstep, distToPolyline } from './util.js?v=1796686236';
+import { terrainHeight, terrainNormal, clearingMask, meadowMask, lakeDist, keepClear, LAYOUT, PATH } from './terrain.js?v=1796686236';
+import { addWind } from './shaders.js?v=1796686236';
 
 const BUILDINGS = () => [LAYOUT.cabin, LAYOUT.house2, LAYOUT.shed];
 function freeSpot(x, z, pathClear = 1.6, bClear = 6.5) {

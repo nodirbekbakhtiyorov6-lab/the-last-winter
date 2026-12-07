@@ -8,9 +8,9 @@
 // of displaced snow around every print. The coarse terrain is cut away
 // beneath it.
 import * as THREE from 'three';
-import { LAYOUT, PATH } from './terrain.js?v=1796684458';
-import { mulberry32 } from './util.js?v=1796684458';
-import { addSnowSparkle } from './shaders.js?v=1796684458';
+import { LAYOUT, PATH } from './terrain.js?v=1796686236';
+import { mulberry32 } from './util.js?v=1796686236';
+import { addSnowSparkle } from './shaders.js?v=1796686236';
 
 const DEPTH = 0.27; // metres of fresh powder a boot sinks through
 

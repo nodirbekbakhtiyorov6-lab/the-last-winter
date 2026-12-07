@@ -5,8 +5,8 @@
 // and then drop down to hop about on the snow. Every animal leaves tracks in
 // the deformable snow, and fresh animals arrive with a trail behind them.
 import * as THREE from 'three';
-import { terrainHeight, lakeDist, LAYOUT, lakeDistWorld, worldIceAt, WORLD } from './terrain.js?v=1796684458';
-import { clamp, lerp, damp, angleDiff, smoothstep } from './util.js?v=1796684458';
+import { terrainHeight, lakeDist, LAYOUT, lakeDistWorld, worldIceAt, WORLD } from './terrain.js?v=1796686236';
+import { clamp, lerp, damp, angleDiff, smoothstep } from './util.js?v=1796686236';
 
 const SPH = new THREE.SphereGeometry(1, 10, 7);
 const CONE = new THREE.ConeGeometry(1, 1, 10, 1);

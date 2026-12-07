@@ -2,9 +2,9 @@
 // instancing (so frustum + shadow culling work), LODs, a hero tree for the
 // foreground and an endless ring of distant silhouettes.
 import * as THREE from 'three';
-import { mulberry32, lerp, smoothstep, fbm, vnoise, clamp, distToPolyline } from './util.js?v=1796684458';
-import { terrainHeight, clearingMask, meadowMask, keepClear, LAYOUT, PATH, WORLD, HOME_R, forestDensity, wildsMask, mountainMask } from './terrain.js?v=1796684458';
-import { addWind, createClumpMaterial } from './shaders.js?v=1796684458';
+import { mulberry32, lerp, smoothstep, fbm, vnoise, clamp, distToPolyline } from './util.js?v=1796686236';
+import { terrainHeight, clearingMask, meadowMask, keepClear, LAYOUT, PATH, WORLD, HOME_R, forestDensity, wildsMask, mountainMask } from './terrain.js?v=1796686236';
+import { addWind, createClumpMaterial } from './shaders.js?v=1796686236';
 
 const C = (h) => new THREE.Color(h);
 const COL = {

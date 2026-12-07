@@ -5,8 +5,8 @@
 // hand-drawn conifers that thin out at the clearings, the old road in double
 // line, hand lettering. Paper: foxing, a coffee ring, two fold creases, a
 // deckled edge. What Elias finds is added on top in pencil.
-import { terrainHeight, lakePolar, lakePoint, iceEdge, meadowMask, clearingMask, PATH, LAYOUT, NORTH_ROAD, WORLD, LAKES, RIVERS, ROADS, PLACES, lakeShorePoint, forestDensity, mountainMask, lakeDistWorld, regionAt } from './terrain.js?v=1796684458';
-import { mulberry32, vnoise, fbm } from './util.js?v=1796684458';
+import { terrainHeight, lakePolar, lakePoint, iceEdge, meadowMask, clearingMask, PATH, LAYOUT, NORTH_ROAD, WORLD, LAKES, RIVERS, ROADS, PLACES, lakeShorePoint, forestDensity, mountainMask, lakeDistWorld, regionAt } from './terrain.js?v=1796686236';
+import { mulberry32, vnoise, fbm } from './util.js?v=1796686236';
 
 // two sheets: Elias's survey of the border country, and the old Crown map of all Eirn
 // (this module is loaded twice, once with ?sheet=world)

@@ -1,25 +1,25 @@
 // THE LAST WINTER — boot, renderer, game loop, player controller, camera.
 import * as THREE from 'three';
-import { G, SUN_DIR, patchFogChunks, createSkyMaterial, createPostMaterial } from './shaders.js?v=1796424805';
-import { createTextures } from './textures.js?v=1796424805';
-import { buildTerrain, terrainHeight, iceAt, openWaterAt, lakeDist, LAYOUT, PATH } from './terrain.js?v=1796424805';
-import { Lake } from './lake.js?v=1796424805';
-import { buildForest } from './trees.js?v=1796424805';
-import { buildProps } from './props.js?v=1796424805';
-import { buildSettlement } from './cabin.js?v=1796424805';
-import { Physics } from './physics.js?v=1796424805';
-import { Traveler } from './character.js?v=1796424805';
-import { Cloak } from './cloth.js?v=1796424805';
-import { DeepSnow } from './snow.js?v=1796424805';
-import { Reindeer } from './reindeer.js?v=1796424805';
-import { Wildlife } from './wildlife.js?v=1796424805';
-import { Story, NOTES } from './story.js?v=1796424805';
-import { CartoMap } from './map.js?v=1796424805';
-import { Combat } from './combat.js?v=1796424805';
-import { Atmosphere } from './effects.js?v=1796424805';
-import { Soundscape } from './audio.js?v=1796424805';
-import { Input } from './input.js?v=1796424805';
-import { clamp, damp, angleDiff, lerp, smoothstep } from './util.js?v=1796424805';
+import { G, SUN_DIR, patchFogChunks, createSkyMaterial, createPostMaterial } from './shaders.js?v=1796680458';
+import { createTextures } from './textures.js?v=1796680458';
+import { buildTerrain, terrainHeight, iceAt, openWaterAt, lakeDist, LAYOUT, PATH } from './terrain.js?v=1796680458';
+import { Lake } from './lake.js?v=1796680458';
+import { buildForest } from './trees.js?v=1796680458';
+import { buildProps } from './props.js?v=1796680458';
+import { buildSettlement } from './cabin.js?v=1796680458';
+import { Physics } from './physics.js?v=1796680458';
+import { Traveler } from './character.js?v=1796680458';
+import { Cloak } from './cloth.js?v=1796680458';
+import { DeepSnow } from './snow.js?v=1796680458';
+import { Reindeer } from './reindeer.js?v=1796680458';
+import { Wildlife } from './wildlife.js?v=1796680458';
+import { Story, NOTES } from './story.js?v=1796680458';
+import { CartoMap } from './map.js?v=1796680458';
+import { Combat } from './combat.js?v=1796680458';
+import { Atmosphere } from './effects.js?v=1796680458';
+import { Soundscape } from './audio.js?v=1796680458';
+import { Input } from './input.js?v=1796680458';
+import { clamp, damp, angleDiff, lerp, smoothstep } from './util.js?v=1796680458';
 
 patchFogChunks();
 
@@ -198,7 +198,7 @@ P.pos.y = physics.groundHeight(P.pos.x, P.pos.z);
 const CAM = { fp: false, fpPos: new THREE.Vector3(), yaw: 0.1, pitch: 0.06, dist: 5.4, curFrac: 1, sideFrac: 1, groundLift: 0, pos: new THREE.Vector3(), pivot: new THREE.Vector3(), shoulder: 1.05 };
 CAM.pivot.copy(P.pos).add(new THREE.Vector3(0, 1.5, 0));
 
-const WALK = 2.15, RUN = 5.0;
+const WALK = 2.45, RUN = 5.3;
 let state = 'loading';
 let time = 0;
 let musicOn = true;
@@ -959,12 +959,20 @@ function updatePlayer(dt) {
   const stormK = indoor ? 0 : weather.storm;
   const wlen = W.vec.length() || 1;
   const head = wl > 0.01 ? Math.max(0, -(want.x * W.vec.x + want.z * W.vec.y) / (wl * wlen)) : 0;
-  let maxSp = (running && !cbo.noRun ? lerp(RUN, WALK * 1.15, smoothstep(0.3, 0.9, stormK)) : WALK) * (indoor ? 0.85 : 1) * cbo.speedMul;
+  let maxSp = (running && !cbo.noRun ? lerp(RUN, WALK * 1.45, smoothstep(0.3, 0.9, stormK)) : WALK) * (indoor ? 0.85 : 1) * cbo.speedMul;
   maxSp *= 1 - stormK * (0.15 + 0.3 * head) * (0.8 + W.gust * 0.3);
   maxSp *= 1 - smoothstep(0.6, 1, BODY.cold) * 0.22;
+  // slopes: slower climbing, a touch quicker going down (terrain only, not floors)
+  if (!indoor && wl > 0.01) {
+    const h0 = terrainHeight(P.pos.x, P.pos.z), h1 = terrainHeight(P.pos.x + want.x / wl * 0.8, P.pos.z + want.z / wl * 0.8);
+    const grade = (h1 - h0) / 0.8;
+    P.grade = damp(P.grade || 0, grade, 6, dt);
+    maxSp *= P.grade > 0 ? 1 - clamp(P.grade, 0, 0.9) * 0.5 : 1 + clamp(-P.grade, 0, 0.5) * 0.15;
+  }
   const target = tmp2.copy(want).multiplyScalar(maxSp);
   // snow makes us sluggish to accelerate; quick to stop
-  let accel = wl > 0.01 ? (running ? 5 : 7) : 9;
+  // responsive but with weight: a beat to get going, a short settle to stop
+  let accel = wl > 0.01 ? (running ? 6 : 8.5) : 11;
   // lake ice: boots find little grip - slow to get going, slow to stop, you slide
   P.onIce = !indoor && iceAt(P.pos.x, P.pos.z) > 0.5;
   if (P.onIce) {
@@ -1029,6 +1037,12 @@ function updatePlayer(dt) {
   P.pos.x += P.vel.x * dt;
   P.pos.z += P.vel.z * dt;
   physics.resolve(P.pos, 0.33);
+  // velocity follows what actually happened: pressed against a trunk you slide along it
+  // (or stop) and the legs slow with you, instead of marching on the spot
+  if (dt > 1e-4 && !cbo.dodgeVel) {
+    const ax = (P.pos.x - ox) / dt, az = (P.pos.z - oz) / dt, want2 = Math.hypot(P.vel.x, P.vel.z), got = Math.hypot(ax, az);
+    if (got < want2 - 0.05) { const k = got / Math.max(want2, 1e-3); P.vel.x = ax; P.vel.z = az; P.blockedK = 1 - k; } else P.blockedK = 0;
+  }
   // the ice thins toward the open water: it groans, then - only once you are
   // really out over the black water - it breaks
   if (state === 'play' && openWaterAt(P.pos.x, P.pos.z, -2.5)) {
@@ -1061,6 +1075,7 @@ function updatePlayer(dt) {
 
   // character animation
   const hs = Math.hypot(P.vel.x, P.vel.z);
+  P.accel = damp(P.accel || 0, (hs - (P.prevHs ?? hs)) / Math.max(dt, 1e-3), 10, dt); P.prevHs = hs;
   hero.root.position.copy(P.pos);
   const onIce = iceAt(P.pos.x, P.pos.z);
   hero.root.position.y += indoor ? 0 : onIce ? 0.055 : -0.14; // boots sink into the snow, stand on the ice
@@ -1068,7 +1083,7 @@ function updatePlayer(dt) {
   const fireNear = settlement.fireDist(P.pos);
   // sliding on the ice: the legs only walk as fast as you push
   const gait = P.onIce ? Math.min(hs, target.length() + 0.15) : hs;
-  const events = hero.update(dt, bodyArgs({ speed: gait, grounded: P.grounded, vy: P.vy, turnRate: P.turnRate, gust: W.gust, time, landVy: P.landVy, lanternUp: cbo.lanternUp, swing: cbo.swing, dodge: cbo.dodge }, indoor, fireNear, hs));
+  const events = hero.update(dt, bodyArgs({ speed: gait, grounded: P.grounded, vy: P.vy, turnRate: P.turnRate, gust: W.gust, time, landVy: P.landVy, accel: P.accel, lanternUp: cbo.lanternUp, swing: cbo.swing, dodge: cbo.dodge }, indoor, fireNear, hs));
   for (const ev of events) {
     if (ev === 'land') {
       audio.footstep(indoor ? 'wood' : 'snow', 1.2);
@@ -1312,6 +1327,7 @@ function frame() {
   });
 
   wildlife.update(dt, time, P.pos, camera, state !== 'sleeping');
+  forest.update(P.pos);
   deep.update(dt, P.pos, 1 / 600 + weather.storm * weather.storm / 30);
   camera.updateMatrixWorld();
   lake.update(renderer, scene, camera, ipW, ipH, FOG, weather.storm);
@@ -1353,4 +1369,4 @@ requestAnimationFrame(() => {
 });
 
 // debug hooks for automated testing
-window.__game = { combat, setTut, cmap, openMap, story, openJournal, continueGame, wildlife, showDeer, FAINT, startFaint, stranger, lake, deer, deep, CLOCK, startSleep, SLEEP, stats, P, CAM, weather, BODY, cloak, INTRO, startIntro, settlement, scene, hero, atmo, get state() { return state; }, begin, setPaused, physics, camera, renderer, input };
+window.__game = { forest, combat, setTut, cmap, openMap, story, openJournal, continueGame, wildlife, showDeer, FAINT, startFaint, stranger, lake, deer, deep, CLOCK, startSleep, SLEEP, stats, P, CAM, weather, BODY, cloak, INTRO, startIntro, settlement, scene, hero, atmo, get state() { return state; }, begin, setPaused, physics, camera, renderer, input };

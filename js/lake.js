@@ -4,9 +4,9 @@
 // and blue-green toward its broken edge, with a visible thickness), and
 // floes of loose plate ice drifting on the open water.
 import * as THREE from 'three';
-import { LAYOUT, iceEdge, lakePoint, shoreR, lakeDist } from './terrain.js?v=1796424805';
-import { mulberry32, vnoise, smoothstep, lerp } from './util.js?v=1796424805';
-import { G } from './shaders.js?v=1796424805';
+import { LAYOUT, iceEdge, lakePoint, shoreR, lakeDist } from './terrain.js?v=1796680458';
+import { mulberry32, vnoise, smoothstep, lerp } from './util.js?v=1796680458';
+import { G } from './shaders.js?v=1796680458';
 
 const LK = LAYOUT.lake;
 const WATER_Y = LK.y, ICE_TOP = LK.y + 0.075, ICE_BOT = LK.y - 0.04;

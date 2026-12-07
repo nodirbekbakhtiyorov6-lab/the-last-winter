@@ -1,7 +1,7 @@
 // Procedural pixel-art textures. Every texture is painted per pixel from a
 // tiny, hand-picked palette so that the result reads as deliberate pixel art.
 import * as THREE from 'three';
-import { mulberry32, vnoise, clamp } from './util.js?v=1796424805';
+import { mulberry32, vnoise, clamp } from './util.js?v=1796680458';
 
 const hex = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
 const pal = (list) => list.map(hex);

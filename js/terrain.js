@@ -1,8 +1,8 @@
 // Terrain: analytic height field (used both for the mesh and for physics),
 // the clearing, the trampled footpath and the layout of the vertical slice.
 import * as THREE from 'three';
-import { fbm, vnoise, smoothstep, lerp, distToPolyline, clamp } from './util.js?v=1796424805';
-import { addSnowSparkle } from './shaders.js?v=1796424805';
+import { fbm, vnoise, smoothstep, lerp, distToPolyline, clamp } from './util.js?v=1796680458';
+import { addSnowSparkle } from './shaders.js?v=1796680458';
 
 export const LAYOUT = {
   start: { x: -1.5, z: 15 },

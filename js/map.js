@@ -5,8 +5,8 @@
 // hand-drawn conifers that thin out at the clearings, the old road in double
 // line, hand lettering. Paper: foxing, a coffee ring, two fold creases, a
 // deckled edge. What Elias finds is added on top in pencil.
-import { terrainHeight, lakePolar, lakePoint, iceEdge, meadowMask, clearingMask, PATH, LAYOUT, NORTH_ROAD } from './terrain.js?v=1796424805';
-import { mulberry32, vnoise, fbm } from './util.js?v=1796424805';
+import { terrainHeight, lakePolar, lakePoint, iceEdge, meadowMask, clearingMask, PATH, LAYOUT, NORTH_ROAD } from './terrain.js?v=1796680458';
+import { mulberry32, vnoise, fbm } from './util.js?v=1796680458';
 
 const X0 = -240, X1 = 300, Z0 = -300;
 const CW = 1080, CH = 1000;

@@ -7,7 +7,7 @@
 // layers (leaning into the wind, shielding the face, shivering, hugging,
 // warming hands at the fire, staggering in gusts).
 import * as THREE from 'three';
-import { clamp, lerp, smoothstep, damp } from './util.js?v=1796424805';
+import { clamp, lerp, smoothstep, damp } from './util.js?v=1796680458';
 
 // ------------------------------------------------------------ skin builder
 // Tubes made of elliptical rings; every ring carries its own bone weights,
@@ -492,7 +492,8 @@ export class Traveler {
     const walkW = this.moveS, runW = this.runS, idleW = 1 - walkW;
     const air = !s.grounded;
 
-    const stepLen = lerp(0.62, 1.15, runW) * (1 - st * 0.35);
+    // stride lengthens with speed so the feet keep pace with the ground (no skating)
+    const stepLen = lerp(lerp(0.5, 0.74, smoothstep(0.6, 2.6, speed)), 1.2, runW) * (1 - st * 0.35);
     let rate = (speed / stepLen) * Math.PI;
     const shuffle = idleW * clamp(Math.abs(s.turnRate) * 0.6, 0, 1);
     this.turnShuffle = damp(this.turnShuffle, shuffle, 8, dt);
@@ -503,7 +504,7 @@ export class Traveler {
     const moveW = Math.max(walkW, this.turnShuffle * 0.5);
 
     // ---- legs: swing with knee lift, loading flex, heel strike, toe-off
-    const ampT = lerp(0.4, 0.78, runW) * moveW;
+    const ampT = stepLen / (1 - st * 0.35) * 0.65 * moveW;
     const ampK = lerp(0.85, 1.35, runW) * moveW * (1 + st * 0.25);
     const legPose = (leg, ph) => {
       const fwd = Math.sin(ph), vel = Math.cos(ph); // vel > 0: swinging forward
@@ -544,10 +545,13 @@ export class Traveler {
     this.lean = damp(this.lean, clamp(-s.turnRate * speed * 0.035, -0.22, 0.22), 6, dt);
     this.hips.rotation.z = -cs * 0.045 * moveW + this.lean;
     this.hips.rotation.x = runW * 0.08;
+    // weight shift: lean into a start, rock back when pulling up
+    this.accLean = damp(this.accLean || 0, clamp((s.accel || 0) * 0.04, -0.15, 0.17), 7, dt);
+    this.hips.rotation.x += this.accLean * 0.35;
 
     // ---- spine counter-rotates, leans, breathes
     this.spine.rotation.y = sn * 0.17 * moveW;
-    this.spine.rotation.x = 0.04 * walkW + 0.2 * runW + breathe * idleW + this.land * 0.4 + Math.cos(p * 2) * 0.02 * moveW;
+    this.spine.rotation.x = 0.04 * walkW + 0.2 * runW + breathe * idleW + this.land * 0.4 + Math.cos(p * 2) * 0.02 * moveW + this.accLean * 0.65;
     this.spine.rotation.z = cs * 0.03 * moveW - this.lean * 0.4;
 
     // ---- arms: left swings with lag, right carries the staff

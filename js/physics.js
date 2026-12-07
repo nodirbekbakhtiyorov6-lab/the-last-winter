@@ -1,7 +1,7 @@
 // Lightweight collision world: trunk circles (spatial hash), oriented boxes
 // for buildings / furniture, walkable platforms (porch, steps, floors)
 // and a sphere-march camera probe.
-import { terrainHeight } from './terrain.js?v=1796424805';
+import { terrainHeight } from './terrain.js?v=1796680458';
 
 export class Physics {
   constructor() {
@@ -13,8 +13,12 @@ export class Physics {
   key(i, j) { return i * 73856093 ^ j * 19349663; }
   addCircle(x, z, r) {
     const c = { x, z, r };
-    const i0 = Math.floor((x - r) / this.cell), i1 = Math.floor((x + r) / this.cell);
-    const j0 = Math.floor((z - r) / this.cell), j1 = Math.floor((z + r) / this.cell);
+    // register in every cell a body of radius up to 0.6 could be in while touching it
+    // (a lookup only reads the body's own cell: without the margin a trunk next to a
+    // cell edge was missed until you crossed it, and then you popped sideways)
+    const m = r + 0.6;
+    const i0 = Math.floor((x - m) / this.cell), i1 = Math.floor((x + m) / this.cell);
+    const j0 = Math.floor((z - m) / this.cell), j1 = Math.floor((z + m) / this.cell);
     for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
       const k = this.key(i, j);
       if (!this.grid.has(k)) this.grid.set(k, []);

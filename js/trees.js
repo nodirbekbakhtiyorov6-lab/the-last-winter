@@ -2,9 +2,9 @@
 // instancing (so frustum + shadow culling work), LODs, a hero tree for the
 // foreground and an endless ring of distant silhouettes.
 import * as THREE from 'three';
-import { mulberry32, lerp, smoothstep, fbm, vnoise, clamp, distToPolyline } from './util.js?v=1796424805';
-import { terrainHeight, clearingMask, meadowMask, keepClear, LAYOUT, PATH } from './terrain.js?v=1796424805';
-import { addWind, createClumpMaterial } from './shaders.js?v=1796424805';
+import { mulberry32, lerp, smoothstep, fbm, vnoise, clamp, distToPolyline } from './util.js?v=1796680458';
+import { terrainHeight, clearingMask, meadowMask, keepClear, LAYOUT, PATH } from './terrain.js?v=1796680458';
+import { addWind, createClumpMaterial } from './shaders.js?v=1796680458';
 
 const C = (h) => new THREE.Color(h);
 const COL = {
@@ -192,6 +192,7 @@ function makePineGeometry(seed, P) {
   buildFoliage2(core, cl, rng, P);
   const g = assemble([bark.geometry(), core.geometry(), cl.geometry()]);
   g.userData.height = P.H;
+  g.userData.trunkR = P.trunkR;
   return g;
 }
 
@@ -267,44 +268,74 @@ export function buildForest(textures, quality, physics) {
   const lone = [[11.5, -2, 0.6], [-7, -14, 1.0], [13, -18, 0.85], [-12, -24, 1.1], [0.5, -42, 1.0], [-3, 31, 1.1], [7, 25, 0.9], [-12, 2, 0.8]];
   for (const [x, z, s] of lone) trees.push({ x, z, r: Math.hypot(x - cx, z - cz), s, rot: rng() * 6.28, kind: Math.floor(rng() * 1e6), edge: 0 });
 
-  // ------------------------------------------------ instancing by chunk / lod
-  // tablets: big chunks and fewer far prototypes, each instanced mesh is 3 draw calls (x2 with shadows)
+  // ------------------------------------------------ instancing: far LOD by chunk + a detail ring that follows the player
+  // Every tree has a far (low) prototype and a near (detailed) one. Far trees are chunked
+  // instanced meshes; trees inside the ring around the player are hidden there (zero scale)
+  // and drawn instead from one instanced mesh per detailed prototype, rebuilt as you walk.
+  // Before this, only trees within ~50 m of the cabin were ever detailed: everywhere else
+  // you walked among coarse far-LOD cones whose foliage reached the ground.
   const chunk = LITE ? 110 : 48;
   const buckets = new Map();
-  const detailR = quality.detailRadius;
+  const nearR = quality.detailRadius;
   for (const t of trees) {
-    const lod = t.r > detailR;
-    const protoList = lod ? low : detailed;
-    let pi = t.kind % (lod ? (LITE ? 3 : protoList.length) : OLD0);
-    if (!lod && t.s < 0.85 && t.edge > 0.3) pi = 2; // young
+    const lp = t.kind % (LITE ? 3 : low.length);
+    let dp = t.kind % OLD0;
+    if (t.s < 0.85 && t.edge > 0.3) dp = 2; // young
     // deep forest: old trees with bare lower trunks (walkable, readable)
-    if (!lod && t.edge < 0.04 && (t.kind % 10) < 6) pi = OLD0 + (t.kind % 3);
-    const key = `${lod ? 'L' : 'D'}${pi}_${Math.floor((t.x + 400) / chunk)}_${Math.floor((t.z + 400) / chunk)}`;
-    if (!buckets.has(key)) buckets.set(key, { geo: protoList[pi], lod, items: [] });
+    if (t.edge < 0.04 && (t.kind % 20) < 15) dp = OLD0 + (t.kind % 3);
+    t.dp = dp;
+    const key = `${lp}_${Math.floor((t.x + 400) / chunk)}_${Math.floor((t.z + 400) / chunk)}`;
+    if (!buckets.has(key)) buckets.set(key, { geo: low[lp], items: [] });
     buckets.get(key).items.push(t);
-    t.H = protoList[pi].userData.height * t.s;
-    // collision: trunk
-    if (t.r < LAYOUT.playRadius + 12) physics.addCircle(t.x, t.z, (0.2 + t.H * 0.016) * 1.05 + 0.08);
+    t.H = detailed[dp].userData.height * t.s;
+    // collision: the trunk as drawn (base radius of the prototype, scaled), not a padded guess
+    if (t.r < LAYOUT.playRadius + 12) physics.addCircle(t.x, t.z, detailed[dp].userData.trunkR * t.s + 0.04);
   }
 
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
+  const treeMatrix = (t, out) => {
+    q.setFromAxisAngle(up, t.rot);
+    sc.set(t.s, t.s * (0.92 + (t.kind % 17) / 17 * 0.2), t.s);
+    p.set(t.x, terrainHeight(t.x, t.z) - 0.25, t.z);
+    return out.compose(p, q, sc);
+  };
   for (const b of buckets.values()) {
     const im = new THREE.InstancedMesh(b.geo, mats, b.items.length);
-    b.items.forEach((t, i) => {
-      const y = terrainHeight(t.x, t.z) - 0.25;
-      q.setFromAxisAngle(up, t.rot);
-      const ys = t.s * (0.92 + (t.kind % 17) / 17 * 0.2);
-      sc.set(t.s, ys, t.s);
-      p.set(t.x, y, t.z);
-      m4.compose(p, q, sc);
-      im.setMatrixAt(i, m4);
-    });
+    b.items.forEach((t, i) => { im.setMatrixAt(i, treeMatrix(t, m4)); t.far = im; t.fi = i; t.m = m4.clone(); });
     im.instanceMatrix.needsUpdate = true;
     im.computeBoundingSphere();
-    im.castShadow = !b.lod && quality.shadows;
-    im.receiveShadow = !b.lod && quality.shadows;
+    im.castShadow = false; im.receiveShadow = false;
     group.add(im);
   }
+  // spatial index for the ring
+  const IDX = 24, idx = new Map();
+  for (const t of trees) { if (!t.far) continue; const k = Math.floor(t.x / IDX) + ',' + Math.floor(t.z / IDX); if (!idx.has(k)) idx.set(k, []); idx.get(k).push(t); }
+  const cap = Math.ceil(Math.PI * (nearR + 8) * (nearR + 8) / (quality.treeCell * quality.treeCell) * 1.2) + 40;
+  const nearMeshes = detailed.map((g) => {
+    const im = new THREE.InstancedMesh(g, mats, cap);
+    im.count = 0; im.frustumCulled = false;
+    im.castShadow = quality.shadows; im.receiveShadow = quality.shadows;
+    group.add(im); return im;
+  });
+  let inRing = new Set(), lastX = 1e9, lastZ = 1e9;
+  const updateRing = (px, pz, force) => {
+    if (!force && Math.hypot(px - lastX, pz - lastZ) < 6) return false;
+    lastX = px; lastZ = pz;
+    const next = new Set();
+    const i0 = Math.floor((px - nearR) / IDX), i1 = Math.floor((px + nearR) / IDX), j0 = Math.floor((pz - nearR) / IDX), j1 = Math.floor((pz + nearR) / IDX);
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) for (const t of idx.get(i + ',' + j) || []) if (Math.hypot(t.x - px, t.z - pz) < nearR) next.add(t);
+    const dirty = new Set();
+    for (const t of inRing) if (!next.has(t)) { t.far.setMatrixAt(t.fi, t.m); dirty.add(t.far); }
+    for (const t of next) if (!inRing.has(t)) { t.far.setMatrixAt(t.fi, ZERO); dirty.add(t.far); }
+    for (const im of dirty) im.instanceMatrix.needsUpdate = true;
+    for (const im of nearMeshes) im.count = 0;
+    for (const t of next) { const im = nearMeshes[t.dp]; if (im.count >= cap) continue; im.setMatrixAt(im.count++, t.m); }
+    for (const im of nearMeshes) { im.instanceMatrix.needsUpdate = true; im.visible = im.count > 0; }
+    inRing = next;
+    return true;
+  };
+  updateRing(LAYOUT.center.x, LAYOUT.center.z, true);
 
   // ------------------------------------------------ hero tree (foreground right)
   const hero = makeHeroTree(mats, textures);
@@ -349,7 +380,7 @@ export function buildForest(textures, quality, physics) {
     return clamp(v, 0, 1);
   };
 
-  return { group, trees, treeShade, materials: { barkMat, folMat } };
+  return { group, trees, treeShade, materials: { barkMat, folMat }, update: (pos) => updateRing(pos.x, pos.z, false), ring: () => inRing.size };
 }
 
 function makePineMesh(mats, seed, P) {

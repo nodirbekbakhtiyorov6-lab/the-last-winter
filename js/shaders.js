@@ -96,13 +96,15 @@ export function addWind(material, { amp = 0.0015, accum = false, heightScale = 1
 #ifdef USE_FOG
 {
   float camD = length( vFogWorld - cameraPosition );
-  float keep = smoothstep( 1.0, 3.2, camD );
+  float keep = smoothstep( 1.2, 3.8, camD );
   // see-through cone between the camera and the traveller
   vec3 ab = uPlayer - cameraPosition;
   float tt = dot( vFogWorld - cameraPosition, ab ) / max( dot( ab, ab ), 1e-3 );
   if ( tt > 0.0 && tt < 0.95 ) {
     float dSeg = length( vFogWorld - ( cameraPosition + ab * tt ) );
-    keep = min( keep, 0.18 + 0.82 * smoothstep( 0.7, 1.7, dSeg ) );
+    // wider near the camera, narrowing toward the traveller: you always see him and the way ahead
+    float rad = mix( 2.3, 1.1, tt );
+    keep = min( keep, 0.06 + 0.94 * smoothstep( rad * 0.45, rad, dSeg ) );
   }
   vec2 a1 = floor( gl_FragCoord.xy );
   vec2 a2 = floor( 0.5 * a1 );
@@ -424,10 +426,10 @@ export function createClumpMaterial(atlas) {
         #ifdef USE_FOG
         {
           float camD = length(vFogWorld - cameraPosition);
-          float keep = smoothstep(1.2, 3.6, camD);
+          float keep = smoothstep(1.2, 3.8, camD);
           vec3 ab = uPlayer - cameraPosition;
           float tt = dot(vFogWorld - cameraPosition, ab) / max(dot(ab, ab), 1e-3);
-          if (tt > 0.0 && tt < 0.95) keep = min(keep, 0.18 + 0.82 * smoothstep(0.7, 1.8, length(vFogWorld - (cameraPosition + ab * tt))));
+          if (tt > 0.0 && tt < 0.95) { float rad = mix(2.3, 1.1, tt); keep = min(keep, 0.06 + 0.94 * smoothstep(rad * 0.45, rad, length(vFogWorld - (cameraPosition + ab * tt)))); }
           if (keep < 0.999 && keep <= b) discard;
         }
         #endif

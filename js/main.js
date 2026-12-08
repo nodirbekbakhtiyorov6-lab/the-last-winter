@@ -1,29 +1,29 @@
 // THE LAST WINTER — boot, renderer, game loop, player controller, camera.
 import * as THREE from 'three';
-import { G, SUN_DIR, patchFogChunks, createSkyMaterial, createPostMaterial } from './shaders.js?v=1796725225';
-import { createTextures } from './textures.js?v=1796725225';
-import { buildTerrain, terrainHeight, iceAt, openWaterAt, lakeDist, LAYOUT, PATH, WORLD, regionAt, REGION_NAMES, plainsMask } from './terrain.js?v=1796725225';
-import { Lake } from './lake.js?v=1796725225';
-import { buildForest } from './trees.js?v=1796725225';
-import { buildProps } from './props.js?v=1796725225';
-import { buildSettlement } from './cabin.js?v=1796725225';
-import { Physics } from './physics.js?v=1796725225';
-import { Traveler } from './character.js?v=1796725225';
-import { Cloak } from './cloth.js?v=1796725225';
-import { DeepSnow } from './snow.js?v=1796725225';
-import { Reindeer } from './reindeer.js?v=1796725225';
-import { Wildlife } from './wildlife.js?v=1796725225';
-import { Story, NOTES } from './story.js?v=1796725225';
-import { CartoMap } from './map.js?v=1796725225';
-import { CartoMap as WorldMap, SHEET as WSHEET } from './map.js?v=1796725225&sheet=world';
-import { Combat } from './combat.js?v=1796725225';
-import { Atmosphere } from './effects.js?v=1796725225';
-import { buildWorld } from './world.js?v=1796725225';
-import { Soundscape } from './audio.js?v=1796725225';
-import { Input } from './input.js?v=1796725225';
-import { clamp, damp, angleDiff, lerp, smoothstep } from './util.js?v=1796725225';
+import { G, SUN_DIR, patchFogChunks, createSkyMaterial, createPostMaterial } from './shaders.js?v=1796773551';
+import { createTextures } from './textures.js?v=1796773551';
+import { buildTerrain, terrainHeight, iceAt, openWaterAt, lakeDist, LAYOUT, PATH, WORLD, regionAt, REGION_NAMES, plainsMask } from './terrain.js?v=1796773551';
+import { Lake } from './lake.js?v=1796773551';
+import { buildForest } from './trees.js?v=1796773551';
+import { GenPool } from './genpool.js?v=1796773551';
+import { buildProps } from './props.js?v=1796773551';
+import { buildSettlement } from './cabin.js?v=1796773551';
+import { Physics } from './physics.js?v=1796773551';
+import { Traveler } from './character.js?v=1796773551';
+import { Cloak } from './cloth.js?v=1796773551';
+import { DeepSnow } from './snow.js?v=1796773551';
+import { Reindeer } from './reindeer.js?v=1796773551';
+import { Wildlife } from './wildlife.js?v=1796773551';
+import { Story, NOTES } from './story.js?v=1796773551';
+import { CartoMap } from './map.js?v=1796773551';
+import { CartoMap as WorldMap, SHEET as WSHEET } from './map.js?v=1796773551&sheet=world';
+import { Combat } from './combat.js?v=1796773551';
+import { Atmosphere } from './effects.js?v=1796773551';
+import { buildWorld } from './world.js?v=1796773551';
+import { Soundscape } from './audio.js?v=1796773551';
+import { Input } from './input.js?v=1796773551';
+import { clamp, damp, angleDiff, lerp, smoothstep } from './util.js?v=1796773551';
 
-patchFogChunks();
 
 const $ = (id) => document.getElementById(id);
 const ui = {
@@ -52,9 +52,14 @@ const Q = tier === 'low' ? {
   lite: true, nseg: 240, shadows: true, treeCell: 4.6, detailRadius: 34, farCell: 11, rocks: 300, mounds: 280, grass: 1200, meadowGrass: 1300, shrubs: 300, fallenLogs: 28, stumps: 36, twigs: 320,
   snowNear: 2000, snowMid: 2800, snowFar: 2200, drift: 700, fogBanks: 22, footprints: 260, pixelTarget: 330, shadowMap: 1024, maxBoost: 1.2, slowFps: 28, refl: 0.4,
 } : {
-  lite: false, nseg: 400, shadows: true, treeCell: 3.6, detailRadius: 52, farCell: 7, rocks: 520, mounds: 480, grass: 2600, meadowGrass: 3200, shrubs: 600, fallenLogs: 42, stumps: 60, twigs: 600,
+  lite: false, nseg: 400, shadows: true, treeCell: 3.6, detailRadius: 46, farCell: 7, rocks: 520, mounds: 480, grass: 2600, meadowGrass: 3200, shrubs: 600, fallenLogs: 42, stumps: 60, twigs: 600,
   snowNear: 3800, snowMid: 6000, snowFar: 4500, drift: 1300, fogBanks: 34, footprints: 400, pixelTarget: 300, shadowMap: 2048, maxBoost: 1.6, slowFps: 40, refl: 0.75,
 };
+// how far the world is drawn; the haze closes in fully before this, so nothing pops in or out
+Q.drawR = tier === 'low' ? 330 : tier === 'mid' ? 420 : 560;
+patchFogChunks(Q.drawR);
+// world-generation workers: forest sectors and far ground tiles are grown off the main thread
+const genPool = new GenPool({ type: 'init', nseg: Q.nseg, TS: 48 }, params.has('noworkers') ? 0 : undefined);
 
 // ------------------------------------------------------------------ renderer
 const canvas = $('game');
@@ -111,9 +116,9 @@ scene.add(sky);
 // ------------------------------------------------------------------ world
 const T = createTextures();
 const physics = new Physics();
-const forest = buildForest(T, Q, physics);
+const forest = buildForest(T, Q, physics, genPool);
 scene.add(forest.group);
-const terrain = buildTerrain(T, forest.treeShade, Q.nseg, { loadR: tier === 'high' ? 320 : tier === 'mid' ? 270 : 230 });
+const terrain = buildTerrain(T, forest.treeShade, Q.nseg, { loadR: tier === 'high' ? 320 : tier === 'mid' ? 270 : 230, pool: genPool });
 terrain.prime({ x: LAYOUT.start.x, z: LAYOUT.start.z });
 scene.add(terrain.group);
 const lake = new Lake(!Q.refl, Q.refl);
@@ -955,7 +960,7 @@ function updateBody(dt, indoor) {
   }
 }
 
-const HOMEVIS = { far: false };
+const HOMEVIS = { far: false, n: 0, list: null };
 // ------------------------------------------------------------------ driving the sled
 const DRIVE = { on: false, hinted: (() => { try { return localStorage.getItem('lw.sledHint') === '1'; } catch (e) { return false; } })(), lookT: 0 };
 const canDrive = () => deer.group.visible && !deer.scripted && story.flags.noteR && !combat.active;
@@ -1403,15 +1408,31 @@ function frame() {
   world.update(P.pos, dt);
   // far out in the world the border country's own clutter is lost in the snow: stop drawing it
   {
-    const farHome = Math.hypot(P.pos.x - LAYOUT.center.x, P.pos.z - LAYOUT.center.z) > 430;
+    // (past ~3/4 of the draw distance ground-level things are fully in the haze)
+    const farHome = Math.hypot(P.pos.x - LAYOUT.center.x, P.pos.z - LAYOUT.center.z) > 250 + Q.drawR * 0.75;
     if (farHome !== HOMEVIS.far) {
       HOMEVIS.far = farHome;
-      props.group.visible = !farHome;
-      for (const c of settlement.group.children) if (!c.isLight) c.visible = !farHome;
+      props.group.visible = settlement.group.visible = !farHome;
       const sg = scene.getObjectByName('story'); if (sg) sg.visible = !farHome;
     }
+    // and piece by piece: a chunk of it (or a house) is drawn only while some of it is inside that distance
+    if (!farHome && ++HOMEVIS.n % 12 === 0) {
+      if (!HOMEVIS.list) {
+        HOMEVIS.list = [];
+        const box = new THREE.Box3();
+        for (const c of [...props.group.children, ...settlement.group.children]) {
+          if (c.isLight) continue;
+          let b;
+          if (c.isInstancedMesh) { c.computeBoundingSphere(); b = c.boundingSphere.clone(); }
+          else { box.setFromObject(c); if (box.isEmpty()) continue; b = box.getBoundingSphere(new THREE.Sphere()); }
+          HOMEVIS.list.push([c, b]);
+        }
+      }
+      const lim = Q.drawR * 0.75;
+      for (const [c, b] of HOMEVIS.list) c.visible = Math.hypot(b.center.x - P.pos.x, b.center.z - P.pos.z) - b.radius < lim;
+    }
   }
-  if (terrain.lastP && Math.hypot(P.pos.x - terrain.lastP.x, P.pos.z - terrain.lastP.z) > 90) terrain.prime(P.pos); else terrain.update(P.pos, state === 'play' ? 4 : 12);
+  if (terrain.lastP && Math.hypot(P.pos.x - terrain.lastP.x, P.pos.z - terrain.lastP.z) > 90) { terrain.prime(P.pos); forest.prime(P.pos.x, P.pos.z); } else terrain.update(P.pos, state === 'play' ? 2.5 : 12);
   terrain.lastP = { x: P.pos.x, z: P.pos.z };
   deep.update(dt, P.pos, 1 / 600 + weather.storm * weather.storm / 30);
   camera.updateMatrixWorld();
@@ -1444,6 +1465,16 @@ scene.traverse((o) => { if (o.isPoints) o.layers.set(1); });
 // shader the journey will need is compiled at once, in parallel where the browser can, so that
 // nothing has to be built or compiled on the road (on Macs a single late shader is a freeze).
 async function warmUp() {
+  // let the world-generation workers grow everything in sight before the curtain lifts,
+  // so the far forest and the ground out to the haze are already standing
+  const tw = performance.now();
+  if (genPool.dead) forest.prime(P.pos.x, P.pos.z, forest.farR); // no workers: grow it here, once
+  while (performance.now() - tw < 8000 && (forest.pendingWithin(P.pos.x, P.pos.z, forest.farR) > 0 || terrain.busy > 0)) {
+    forest.update(P.pos, camera);
+    terrain.update(P.pos, 12);
+    await new Promise((r) => setTimeout(r, 8));
+  }
+  forest.update(P.pos, camera);
   world.buildAll();
   const lit = new Set(); scene.traverseVisible((o) => { if (o.isLight) lit.add(o); });
   const forced = [];
@@ -1482,4 +1513,4 @@ requestAnimationFrame(async () => {
 });
 
 // debug hooks for automated testing
-window.__game = { DRIVE, startDrive, stopDrive, world, terrain, forest, combat, setTut, cmap, openMap, story, openJournal, continueGame, wildlife, showDeer, FAINT, startFaint, stranger, lake, deer, deep, CLOCK, startSleep, SLEEP, stats, P, CAM, weather, BODY, cloak, INTRO, startIntro, settlement, scene, hero, atmo, get state() { return state; }, begin, setPaused, physics, camera, renderer, input };
+window.__game = { HOMEVIS, DRIVE, startDrive, stopDrive, world, terrain, forest, combat, setTut, cmap, openMap, story, openJournal, continueGame, wildlife, showDeer, FAINT, startFaint, stranger, lake, deer, deep, CLOCK, startSleep, SLEEP, stats, P, CAM, weather, BODY, cloak, INTRO, startIntro, settlement, scene, hero, atmo, get state() { return state; }, begin, setPaused, physics, camera, renderer, input };

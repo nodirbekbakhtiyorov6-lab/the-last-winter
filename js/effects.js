@@ -2,9 +2,9 @@
 // during gusts, chimney smoke, drifting fog banks, light halos, footprints
 // that slowly fill with snow, kicked-up snow and fireplace embers.
 import * as THREE from 'three';
-import { G } from './shaders.js?v=1796725225';
-import { mulberry32, clamp } from './util.js?v=1796725225';
-import { terrainHeight, terrainNormal, LAYOUT, PATH, clearingMask } from './terrain.js?v=1796725225';
+import { G } from './shaders.js?v=1796773551';
+import { mulberry32, clamp } from './util.js?v=1796773551';
+import { terrainHeight, terrainNormal, LAYOUT, PATH, clearingMask } from './terrain.js?v=1796773551';
 
 // ------------------------------------------------------------------ snowfall
 function snowLayer({ count, box, sizeMin, sizeMax, speedMin, speedMax, alpha, seed, ground = false }) {

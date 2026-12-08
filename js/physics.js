@@ -1,7 +1,7 @@
 // Lightweight collision world: trunk circles (spatial hash), oriented boxes
 // for buildings / furniture, walkable platforms (porch, steps, floors)
 // and a sphere-march camera probe.
-import { terrainHeight } from './terrain.js?v=1796725225';
+import { terrainHeight } from './terrain.js?v=1796773551';
 
 const NONE = [];
 export class Physics {

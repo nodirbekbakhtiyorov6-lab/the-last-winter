@@ -7,10 +7,10 @@
 // cards. It talks to the game only through the small ctx object main.js
 // passes in, so later chapters can reuse it.
 import * as THREE from 'three';
-import { terrainHeight, LAYOUT, TRAIL, NORTH_ROAD } from './terrain.js?v=1796725225';
-import { Hollow } from './hollow.js?v=1796725225';
-import { Traveler } from './character.js?v=1796725225';
-import { clamp, damp, angleDiff } from './util.js?v=1796725225';
+import { terrainHeight, LAYOUT, TRAIL, NORTH_ROAD } from './terrain.js?v=1796773551';
+import { Hollow } from './hollow.js?v=1796773551';
+import { Traveler } from './character.js?v=1796773551';
+import { clamp, damp, angleDiff } from './util.js?v=1796773551';
 
 const SAVE_KEY = 'thelastwinter.save.v1';
 

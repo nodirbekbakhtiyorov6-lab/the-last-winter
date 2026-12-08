@@ -6,14 +6,14 @@
 // around you.
 import * as THREE from 'three';
 import { mergeGeometries } from '../lib/BufferGeometryUtils.js';
-import { mulberry32, vnoise, clamp, lerp, smoothstep } from './util.js?v=1796725225';
+import { mulberry32, vnoise, clamp, lerp, smoothstep } from './util.js?v=1796773551';
 import {
   terrainHeight, terrainNormal, keepClear, roadDist, riverAt, riverLevel, lakeDistWorld, lakeShorePoint, forestDensity,
   plainsMask, mountainMask, wildsMask, ruinsMask, regionAt, REGION_NAMES, PLACES, LAKES, RIVERS, ROADS, WORLD, HOME_R, LAYOUT,
-} from './terrain.js?v=1796725225';
-import { rockGeometry, crossQuad } from './props.js?v=1796725225';
-import { addWind } from './shaders.js?v=1796725225';
-import { NOTES, ENTRIES } from './story.js?v=1796725225';
+} from './terrain.js?v=1796773551';
+import { rockGeometry, crossQuad } from './props.js?v=1796773551';
+import { addWind, addLodFade } from './shaders.js?v=1796773551';
+import { NOTES, ENTRIES } from './story.js?v=1796773551';
 
 // ------------------------------------------------------------------ what is written out there
 Object.assign(NOTES, {
@@ -800,7 +800,10 @@ export function buildWorld(ctx) {
 
   let siteGroup = group; // the group the house builders put into (set per place)
   const places = PLACES.map((p) => ({ p, built: false, group: null, found: store.found.includes(p.id) }));
-  const BUILD_R = quality.lite ? 300 : 340, SHOW_R = quality.lite ? 260 : 300;
+  // places are shown out to the draw distance, where the haze has already swallowed them,
+  // and built a little beyond it, so nothing ever appears in view
+  const DRAW_R = quality.drawR || 560;
+  const BUILD_R = DRAW_R + 40, SHOW_R = DRAW_R;
   function buildPlace(P) {
     P.built = true;
     P.group = new THREE.Group();
@@ -826,7 +829,7 @@ export function buildWorld(ctx) {
   // ============================================================== ground clutter, sector by sector
   const SECT = 96, VIEW = quality.lite ? 190 : 250;
   const clutter = new Map();
-  const protoRock = rockGeos, CAP = { rock: quality.lite ? 900 : 1600, log: 260, stump: 360, grass: quality.lite ? 2600 : 5200, shrub: quality.lite ? 700 : 1400 };
+  const protoRock = rockGeos, CAP = { rock: quality.lite ? 1200 : 2100, log: 340, stump: 460, grass: quality.lite ? 3400 : 6800, shrub: quality.lite ? 900 : 1800 };
   // fallen trunks and stumps as instanced prototypes (bark / snow / earth in one geometry, by groups)
   const barkTube = (r0, r1, len, seg, seed) => {
     const g = new THREE.CylinderGeometry(r0, r1, len, seg, Math.max(2, Math.round(len * 2)), true);
@@ -868,12 +871,22 @@ export function buildWorld(ctx) {
   const grassMat = addWind(new THREE.MeshLambertMaterial({ map: T.grass, alphaTest: 0.5, side: THREE.DoubleSide }), { amp: 0.11, heightScale: 1 / 0.6 });
   const shrubMat = addWind(new THREE.MeshLambertMaterial({ map: T.shrub, alphaTest: 0.5, side: THREE.DoubleSide }), { amp: 0.05, heightScale: 1 / 0.85 });
   const grassGeo = crossQuad(1, 1, 3), shrubGeo = crossQuad(1, 1, 2);
+  // clutter fades out with a dither over the last stretch of its range instead of blinking off
+  const RANGE = { rock: VIEW, log: VIEW * 0.8, stump: VIEW * 0.6, grass: quality.lite ? 70 : 110, shrub: VIEW * 0.55 };
+  const rockC = addLodFade(rockMat.clone()), barkC = addLodFade(barkM), earthC = addLodFade(earthM), snowC = addLodFade(snowM.clone());
+  addLodFade(grassMat); addLodFade(shrubMat);
+  const inst = (g, mat, cap, t) => {
+    const geo = g.clone(), f = new Float32Array(cap * 4), R = RANGE[t];
+    for (let i = 0; i < cap; i++) { f[i * 4] = -1; f[i * 4 + 1] = R; f[i * 4 + 2] = 0; f[i * 4 + 3] = R * 0.18; }
+    geo.setAttribute('aFade', new THREE.InstancedBufferAttribute(f, 4));
+    return { im: new THREE.InstancedMesh(geo, mat, cap), n: 0 };
+  };
   const kinds = {
-    rock: protoRock.map((g) => ({ im: new THREE.InstancedMesh(g, rockMat, CAP.rock), n: 0 })),
-    log: logGeos.map((g, i) => ({ im: new THREE.InstancedMesh(g, i === 1 ? [barkM, snowM] : [barkM, snowM, earthM], Math.ceil(CAP.log / 3)), n: 0 })),
-    stump: stumpGeos.map((g) => ({ im: new THREE.InstancedMesh(g, [barkM, snowM], Math.ceil(CAP.stump / 2)), n: 0 })),
-    grass: [{ im: new THREE.InstancedMesh(grassGeo, grassMat, CAP.grass), n: 0 }],
-    shrub: [{ im: new THREE.InstancedMesh(shrubGeo, shrubMat, CAP.shrub), n: 0 }],
+    rock: protoRock.map((g) => inst(g, rockC, CAP.rock, 'rock')),
+    log: logGeos.map((g, i) => inst(g, i === 1 ? [barkC, snowC] : [barkC, snowC, earthC], Math.ceil(CAP.log / 3), 'log')),
+    stump: stumpGeos.map((g) => inst(g, [barkC, snowC], Math.ceil(CAP.stump / 2), 'stump')),
+    grass: [inst(grassGeo, grassMat, CAP.grass, 'grass')],
+    shrub: [inst(shrubGeo, shrubMat, CAP.shrub, 'shrub')],
   };
   for (const list of Object.values(kinds)) for (const k of list) {
     k.im.count = 0; k.im.frustumCulled = false; k.im.castShadow = list !== kinds.grass && list !== kinds.shrub && quality.shadows; k.im.receiveShadow = true;
@@ -930,16 +943,16 @@ export function buildWorld(ctx) {
     for (const it of items) if (it.y === undefined) it.y = terrainHeight(it.x, it.z);
     clutter.set(key, items);
   }
-  const RANGE = { rock: VIEW, log: VIEW * 0.8, stump: VIEW * 0.6, grass: quality.lite ? 70 : 110, shrub: VIEW * 0.55 };
+  const FILL_M = 22; // items are listed a little past their range: the shader fades them in
   let lastFill = null;
   function refill(px, pz) {
     for (const list of Object.values(kinds)) for (const k of list) k.n = 0;
-    const R = Math.ceil(VIEW / SECT);
+    const R = Math.ceil((VIEW + FILL_M) / SECT);
     const si0 = Math.floor(px / SECT), sj0 = Math.floor(pz / SECT);
     for (let i = si0 - R; i <= si0 + R; i++) for (let j = sj0 - R; j <= sj0 + R; j++) {
       const items = clutter.get(i + ',' + j); if (!items) continue;
       for (const it of items) {
-        const dx = it.x - px, dz = it.z - pz, d2 = dx * dx + dz * dz, rr = RANGE[it.t];
+        const dx = it.x - px, dz = it.z - pz, d2 = dx * dx + dz * dz, rr = RANGE[it.t] + FILL_M;
         if (d2 > rr * rr) continue;
         const k = kinds[it.t][it.v];
         if (k.n >= k.im.instanceMatrix.count) continue;
@@ -980,7 +993,7 @@ export function buildWorld(ctx) {
       }
       if (best) { growClutter(best[0], best[1]); grew = true; }
     }
-    if (grew || !lastFill || Math.hypot(px - lastFill[0], pz - lastFill[1]) > 18) { refill(px, pz); lastFill = [px, pz]; }
+    if (grew || !lastFill || Math.hypot(px - lastFill[0], pz - lastFill[1]) > FILL_M - 4) { refill(px, pz); lastFill = [px, pz]; }
 
     // build the nearest unbuilt place in reach (one every few frames), show the ones in sight
     if (frame % 4 === 0) {
@@ -992,8 +1005,8 @@ export function buildWorld(ctx) {
         if (!P.found && d < P.p.r + 16) discover(P);
       }
       if (best) buildPlace(best);
-      for (const s of smokes) s.active = Math.hypot(s.pos.x - px, s.pos.z - pz) < 320;
-      for (const h of halos) h.sprite.visible = Math.hypot(h.sprite.position.x - px, h.sprite.position.z - pz) < 300;
+      for (const s of smokes) s.active = Math.hypot(s.pos.x - px, s.pos.z - pz) < DRAW_R;
+      for (const h of halos) h.sprite.visible = Math.hypot(h.sprite.position.x - px, h.sprite.position.z - pz) < DRAW_R;
     }
     // the region you are in, announced once you have been in it a little while
     regionT -= dt;

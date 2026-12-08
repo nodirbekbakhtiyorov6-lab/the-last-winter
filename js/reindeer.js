@@ -8,8 +8,8 @@
 // and hoof prints in the deep snow.
 import * as THREE from 'three';
 import { mergeGeometries } from '../lib/BufferGeometryUtils.js';
-import { terrainHeight, LAYOUT, openWaterAt, roadDist, WORLD } from './terrain.js?v=1796725225';
-import { clamp, lerp, damp, smoothstep, angleDiff, mulberry32 } from './util.js?v=1796725225';
+import { terrainHeight, LAYOUT, openWaterAt, roadDist, WORLD } from './terrain.js?v=1796773551';
+import { clamp, lerp, damp, smoothstep, angleDiff, mulberry32 } from './util.js?v=1796773551';
 
 // ---------------------------------------------------------------- skin builder
 class Skin {

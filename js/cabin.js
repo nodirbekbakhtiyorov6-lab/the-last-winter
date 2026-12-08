@@ -3,8 +3,8 @@
 // Static parts are baked per material to keep draw calls low.
 import * as THREE from 'three';
 import { mergeGeometries } from '../lib/BufferGeometryUtils.js';
-import { mulberry32, lerp } from './util.js?v=1796725225';
-import { terrainHeight, LAYOUT } from './terrain.js?v=1796725225';
+import { mulberry32, lerp } from './util.js?v=1796773551';
+import { terrainHeight, LAYOUT } from './terrain.js?v=1796773551';
 
 // ------------------------------------------------------------------ helpers
 function boxUV(geo, w, h, d, density) {

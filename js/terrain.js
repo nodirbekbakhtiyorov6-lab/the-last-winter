@@ -1,8 +1,8 @@
 // Terrain: analytic height field (used both for the mesh and for physics),
 // the clearing, the trampled footpath and the layout of the vertical slice.
-import * as THREE from 'three';
-import { fbm, vnoise, smoothstep, lerp, distToPolyline, clamp } from './util.js?v=1796725225';
-import { addSnowSparkle, G } from './shaders.js?v=1796725225';
+import * as THREE from '../lib/three.module.js';
+import { fbm, vnoise, smoothstep, lerp, distToPolyline, clamp } from './util.js?v=1796773551';
+import { addSnowSparkle, G } from './shaders.js?v=1796773551';
 
 export const LAYOUT = {
   start: { x: -1.5, z: 15 },
@@ -456,23 +456,17 @@ export function terrainNormal(x, z, out = new THREE.Vector3()) {
   return out.set(-hx, 2 * e, -hz).normalize();
 }
 
-// ---------------------------------------------------------------- streamed terrain
-// The ground is a grid of tiles on one global lattice (the same lattice the
-// original single patch used, so the border country looks exactly as before).
-// Tiles within loadR of the traveller are built a few rows per frame and
-// dropped when far; a coarse sheet under the whole world shows the distance
-// (it sinks out of sight near the traveller, where the fine tiles are).
-// A small window of the lattice (heights, normals, colours) feeds the deep
-// snow surface wherever you are.
-export function buildTerrain(textures, treeShade, nseg = 400, opts = {}) {
-  const group = new THREE.Group();
-  const snowMat = addSnowSparkle(new THREE.MeshLambertMaterial({ map: textures.snow, vertexColors: true }));
+// The lattice the ground is built on, and the filler that works out heights, normals and colours
+// for a block of it. Pure functions of position: the world-generation worker runs the very same code.
+export function latticeOf(nseg) {
+  const c = LAYOUT.center, NS = 576, cell = NS / nseg;
+  return { cell, GX0: c.x + 40 - NS / 2, GZ0: c.z - NS / 2, TS: 48 };
+}
+// the canopy shade on the ground out in the world (at home it comes from the trees themselves)
+export const worldShade = (x, z) => clamp(forestDensity(x, z) * 0.5 + (vnoise(x * 0.05, z * 0.05) - 0.5) * 0.08, 0, 1);
+export function makeFiller(nseg, treeShade) {
   const c = LAYOUT.center;
-  const NS = 576, cell = NS / nseg;
-  const GX0 = c.x + 40 - NS / 2, GZ0 = c.z - NS / 2;
-  const TS = 48, tileM = TS * cell;
-  const loadR = opts.loadR || 320;
-
+  const { cell, GX0, GZ0 } = latticeOf(nseg);
   const colorAt = (x, z, out, o) => {
     let cc = 1.0, b = 1.0;
     const pd = distToPolyline(x, z, PATH, 3).d;
@@ -521,6 +515,39 @@ export function buildTerrain(textures, treeShade, nseg = 400, opts = {}) {
       if (j % 6 === 5) yield;
     }
   }
+  return { fillBlock, colorAt, cell, GX0, GZ0 };
+}
+// a whole tile (or coarse tile) at once: positions, normals, colours and uvs
+export function tileArrays(F, ti, tj, TS, coarse) {
+  const n = coarse ? TS / 2 + 1 : TS + 1, P = new Float32Array(n * n * 3), N = new Float32Array(n * n * 3), C = new Float32Array(n * n * 3);
+  const g = F.fillBlock(ti * TS, tj * TS, n, P, N, C, coarse ? 2 : 1);
+  while (!g.next().done);
+  const UV = new Float32Array(n * n * 2);
+  for (let k = 0; k < n * n; k++) { UV[k * 2] = P[k * 3] * 0.5; UV[k * 2 + 1] = P[k * 3 + 2] * 0.5; }
+  return { P, N, C, UV };
+}
+
+// ---------------------------------------------------------------- streamed terrain
+// The ground is a grid of tiles on one global lattice (the same lattice the
+// original single patch used, so the border country looks exactly as before).
+// Tiles within loadR of the traveller are built a few rows per frame and
+// dropped when far; a coarse sheet under the whole world shows the distance
+// (it sinks out of sight near the traveller, where the fine tiles are).
+// A small window of the lattice (heights, normals, colours) feeds the deep
+// snow surface wherever you are.
+export function buildTerrain(textures, treeShade, nseg = 400, opts = {}) {
+  const group = new THREE.Group();
+  const snowMat = addSnowSparkle(new THREE.MeshLambertMaterial({ map: textures.snow, vertexColors: true }));
+  // the ground hands over to the coarse world sheet under the fog, so it keeps the plain haze
+  snowMat.defines = { ...(snowMat.defines || {}), NO_DRAW_FOG: '' };
+  const c = LAYOUT.center;
+  const NS = 576, cell = NS / nseg;
+  const GX0 = c.x + 40 - NS / 2, GZ0 = c.z - NS / 2;
+  const TS = 48, tileM = TS * cell;
+  const loadR = opts.loadR || 320;
+
+  const FIL = makeFiller(nseg, treeShade);
+  const fillBlock = FIL.fillBlock;
   // one index buffer for every tile (same triangulation as THREE.PlaneGeometry)
   const n1 = TS + 1, idx = [];
   for (let j = 0; j < TS; j++) for (let i = 0; i < TS; i++) {
@@ -546,11 +573,7 @@ export function buildTerrain(textures, treeShade, nseg = 400, opts = {}) {
 
   const tiles = new Map();
   let lastP = { x: c.x, z: c.z };
-  function* tileJob(ti, tj, key, coarse) {
-    const n = coarse ? nc : n1, P = new Float32Array(n * n * 3), N = new Float32Array(n * n * 3), C = new Float32Array(n * n * 3);
-    yield* fillBlock(ti * TS, tj * TS, n, P, N, C, coarse ? 2 : 1);
-    const UV = new Float32Array(n * n * 2);
-    for (let k = 0; k < n * n; k++) { UV[k * 2] = P[k * 3] * 0.5; UV[k * 2 + 1] = P[k * 3 + 2] * 0.5; }
+  function placeTile(key, ti, tj, coarse, P, N, C, UV) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(P, 3));
     g.setAttribute('normal', new THREE.BufferAttribute(N, 3));
@@ -567,12 +590,28 @@ export function buildTerrain(textures, treeShade, nseg = 400, opts = {}) {
     group.add(m);
     tiles.set(key, m);
   }
+  function* tileJob(ti, tj, key, coarse) {
+    const n = coarse ? nc : n1, P = new Float32Array(n * n * 3), N = new Float32Array(n * n * 3), C = new Float32Array(n * n * 3);
+    yield* fillBlock(ti * TS, tj * TS, n, P, N, C, coarse ? 2 : 1);
+    const UV = new Float32Array(n * n * 2);
+    for (let k = 0; k < n * n; k++) { UV[k * 2] = P[k * 3] * 0.5; UV[k * 2 + 1] = P[k * 3 + 2] * 0.5; }
+    placeTile(key, ti, tj, coarse, P, N, C, UV);
+  }
+  // tiles out in the wider world (beyond the home forest, whose ground shade comes from the
+  // trees themselves) are built by the world-generation workers, off the main thread
+  const pool = opts.pool || null;
+  const workerTile = (ti, tj) => !!pool && !pool.dead && tileDist(ti, tj, c) > HOME_R + 24;
+  const queue = (key, ti, tj, coarse, front) => {
+    pending.add(key);
+    const j = { key, ti, tj, coarse, gen: null, w: workerTile(ti, tj) };
+    if (front) jobs.unshift(j); else jobs.push(j);
+  };
   const tileDist = (ti, tj, p) => {
     const x0 = GX0 + ti * tileM, z0 = GZ0 + tj * tileM;
     const dx = Math.max(x0 - p.x, 0, p.x - x0 - tileM), dz = Math.max(z0 - p.z, 0, p.z - z0 - tileM);
     return Math.hypot(dx, dz);
   };
-  const jobs = []; // [key, generator]
+  const jobs = []; // {key, ti, tj, coarse, gen, w}
   const pending = new Set();
   const wanted = (p) => {
     const out = [];
@@ -612,15 +651,16 @@ export function buildTerrain(textures, treeShade, nseg = 400, opts = {}) {
   const api = {
     group, material: snowMat, win, cell, loadR,
     get tileCount() { return tiles.size; },
+    get busy() { return jobs.length + pending.size + (winJob ? 1 : 0); },
     // build everything needed around p right now (load, teleports)
     prime(p) {
-      lastP = p;
+      lastP = { x: p.x, z: p.z };
       for (const [ti, tj, d] of wanted(p)) { const key = ti + ',' + tj; if (!tiles.has(key)) run(tileJob(ti, tj, key, d > LOD_D)); }
       startWindow(p); run(winJob); winJob = null;
       this.update(p, 0);
     },
     update(p, budgetMs = 4) {
-      lastP = p;
+      lastP = { x: p.x, z: p.z };
       // the window first: it must always cover the deep snow around you
       const lim = cell * 14;
       if (!winJob && (Math.abs(p.x - win.cx) > lim || Math.abs(p.z - win.cz) > lim)) startWindow(p);
@@ -636,7 +676,7 @@ export function buildTerrain(textures, treeShade, nseg = 400, opts = {}) {
         for (const [ti, tj, d] of wanted(p)) {
           const key = ti + ',' + tj;
           if (tiles.has(key) || pending.has(key)) continue;
-          pending.add(key); jobs.push([key, tileJob(ti, tj, key, d > LOD_D)]);
+          queue(key, ti, tj, d > LOD_D, false);
         }
         for (const [key, m] of tiles) {
           const [ti, tj] = key.split(',').map(Number);
@@ -645,16 +685,30 @@ export function buildTerrain(textures, treeShade, nseg = 400, opts = {}) {
           // near tiles at full resolution, far ones at half (with a little hysteresis);
           // a coarse tile coming near is rebuilt in full, ahead of everything else
           if (m.userData.coarse) {
-            if (d < LOD_D - 10 && !pending.has(key)) { pending.add(key); jobs.unshift([key, tileJob(ti, tj, key, false)]); }
+            if (d < LOD_D - 10 && !pending.has(key)) queue(key, ti, tj, false, true);
             continue;
           }
           const want = d > LOD_D + (m.geometry.index === INDEX2 ? -10 : 10) ? INDEX2 : INDEX;
           if (m.geometry.index !== want) m.geometry.setIndex(want);
         }
       }
-      while (jobs.length && performance.now() - t0 < budgetMs) {
-        const [key, gen] = jobs[0];
-        if (gen.next().done) { jobs.shift(); pending.delete(key); }
+      // hand the nearest worker-built tiles to free workers
+      if (pool && !pool.dead) {
+        for (let i = 0; i < jobs.length && pool.free; i++) {
+          const j = jobs[i];
+          if (!j.w || j.gen) continue;
+          const ok = pool.run({ type: 'tile', key: j.key, ti: j.ti, tj: j.tj, coarse: j.coarse },
+            (r) => { pending.delete(j.key); placeTile(j.key, j.ti, j.tj, j.coarse, r.P, r.N, r.C, r.UV); },
+            () => { j.w = false; jobs.push(j); });
+          if (ok) { jobs.splice(i, 1); i--; }
+        }
+      }
+      // the rest (home ground, or no workers) a little at a time here
+      for (let i = 0; i < jobs.length && performance.now() - t0 < budgetMs;) {
+        const j = jobs[i];
+        if (j.w && pool && !pool.dead) { i++; continue; }
+        if (!j.gen) j.gen = tileJob(j.ti, j.tj, j.key, j.coarse);
+        if (j.gen.next().done) { jobs.splice(i, 1); pending.delete(j.key); }
       }
       farU.uSinkR.value = loadR - 60;
     },

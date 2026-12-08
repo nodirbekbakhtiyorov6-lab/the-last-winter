@@ -5,8 +5,8 @@
 // and then drop down to hop about on the snow. Every animal leaves tracks in
 // the deformable snow, and fresh animals arrive with a trail behind them.
 import * as THREE from 'three';
-import { terrainHeight, lakeDist, LAYOUT, lakeDistWorld, worldIceAt, WORLD } from './terrain.js?v=1796725225';
-import { clamp, lerp, damp, angleDiff, smoothstep } from './util.js?v=1796725225';
+import { terrainHeight, lakeDist, LAYOUT, lakeDistWorld, worldIceAt, WORLD } from './terrain.js?v=1796773551';
+import { clamp, lerp, damp, angleDiff, smoothstep } from './util.js?v=1796773551';
 
 const SPH = new THREE.SphereGeometry(1, 10, 7);
 const CONE = new THREE.ConeGeometry(1, 1, 10, 1);
@@ -470,10 +470,14 @@ export class Wildlife {
     this.last = null;
     this.placed = false;
   }
-  spot(p, rMin, rMax) {
+  spot(p, rMin, rMax, hidden = false) {
+    // hidden: prefer places out of the camera's view, so nothing appears in sight
+    let fx = 0, fz = 0;
+    if (hidden && this.camera) { this.camera.getWorldDirection(V); const l = Math.hypot(V.x, V.z) || 1; fx = V.x / l; fz = V.z / l; }
     for (let k = 0; k < 30; k++) {
       const a = Math.random() * TAU, r = rMin + Math.random() * (rMax - rMin);
       const x = p.x + Math.sin(a) * r, z = p.z + Math.cos(a) * r;
+      if (hidden && k < 22 && Math.sin(a) * fx + Math.cos(a) * fz > -0.2) continue;
       if (!okGround(x, z)) continue;
       if (this.physics.circlesNear(x, z).some(c => Math.hypot(c.x - x, c.z - z) < c.r + 0.6)) continue;
       return [x, z];
@@ -515,15 +519,16 @@ export class Wildlife {
     if (!this.placed) this.placeAll(player);
     // teleports (sled, waking up) and long walks: relocate the far ones
     if (this.last && Math.hypot(player.x - this.last.x, player.z - this.last.z) > 30) {
-      for (const a of [...this.hares, ...this.foxes]) { const s = this.spot(player, 30, 95); if (s) a.spawn(s[0], s[1], true); }
+      for (const a of [...this.hares, ...this.foxes]) { const s = this.spot(player, 40, 95, true); if (s) a.spawn(s[0], s[1], true); }
       this.C.cx = player.x; this.C.cz = player.z;
       for (const r of this.ravens) { r.pos.set(player.x + (Math.random() - 0.5) * 40, terrainHeight(player.x, player.z) + 30, player.z + (Math.random() - 0.5) * 40); r.mode = 'fly'; }
       this.playerSpeed = 0;
     } else if (this.last) this.playerSpeed = damp(this.playerSpeed, Math.hypot(player.x - this.last.x, player.z - this.last.z) / dt, 4, dt);
     this.last = { x: player.x, z: player.z };
+    let respawned = false;
     for (const a of [...this.hares, ...this.foxes]) {
       const d = Math.hypot(a.pos.x - player.x, a.pos.z - player.z);
-      if (d > 150) { const s = this.spot(player, 60, 100); if (s) a.spawn(s[0], s[1], true); continue; }
+      if (d > 150) { if (!respawned) { respawned = true; const s = this.spot(player, 70, 100, true); if (s) a.spawn(s[0], s[1], true); } continue; }
       // small beasts are a few pixels past ~90 m: stop drawing them, and only the close ones cast shadows
       a.root.visible = d < (this.low ? 60 : 90);
       const sh = d < 28;

@@ -1,6 +1,6 @@
 // Shader plumbing: layered height fog for every built-in material,
 // wind / snow-accumulation injection, the sky dome and the pixel post pass.
-import * as THREE from 'three';
+import * as THREE from '../lib/three.module.js';
 
 export const SUN_DIR = new THREE.Vector3(-0.32, 0.075, -1).normalize();
 
@@ -20,7 +20,13 @@ export const G = {
 // ---------------------------------------------------------------- fog
 // Exponential fog whose density grows close to the ground (valley mist),
 // tinted warm when looking toward the low sun.
-export function patchFogChunks() {
+// drawR: the draw distance. Past 60 % of it everything is pulled into the haze, all of it by drawR,
+// so nothing is ever cut off in sight: things come out of the mist instead of appearing.
+// (Materials with the NO_DRAW_FOG define, the ground, keep the plain fog.)
+export const BAYER_GLSL = /* glsl */ `
+float bayer4(vec2 fc){ vec2 a1 = floor(fc); vec2 a2 = floor(0.5 * a1);
+  return fract(dot(a2, vec2(0.5, a2.y * 0.75))) * 0.25 + fract(dot(a1, vec2(0.5, a1.y * 0.75))); }`;
+export function patchFogChunks(drawR = 560) {
   THREE.ShaderChunk.fog_pars_vertex = /* glsl */ `
 #ifdef USE_FOG
   varying float vFogDepth;
@@ -55,6 +61,9 @@ export function patchFogChunks() {
     vec3 fCol = mix( fogColor, fogColor * vec3( 1.45, 1.12, 1.02 ), sunAmt * 0.7 );
     // slightly lighter toward the horizon / higher up
     fCol *= 1.0 + clamp( fDir.y, 0.0, 0.4 ) * 0.3;
+    #ifndef NO_DRAW_FOG
+      fogFactor = max( fogFactor, smoothstep( ${(drawR * 0.6).toFixed(1)}, ${drawR.toFixed(1)}, length( vFogWorld.xz - cameraPosition.xz ) ) );
+    #endif
   #else
     float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
     vec3 fCol = fogColor;
@@ -363,6 +372,44 @@ export function createPostMaterial() {
   });
 }
 
+// ---------------------------------------------------------------- level-of-detail dissolve
+// Instanced meshes may carry aFade = (inner radius, outer radius, inner band, outer band) per instance. Within the
+// band of a boundary an instance is drawn through an ordered-dither screen, and the two levels on
+// either side of it use complementary screens: the near tree dissolves pixel by pixel exactly where
+// the far one appears, instead of one swapping for the other. A band of 0 (or no attribute): no fade there.
+export const FADE_VERT_PARS = /* glsl */ `
+attribute vec4 aFade;
+uniform vec3 uPlayer;
+varying vec2 vLodFade;`;
+export const FADE_VERT = /* glsl */ `
+vLodFade = vec2( 1.0, 0.0 );
+#ifdef USE_INSTANCING
+if ( aFade.z + aFade.w > 0.0 ) {
+  vec3 ipw = ( modelMatrix * vec4( instanceMatrix[3].xyz, 1.0 ) ).xyz;
+  float dd = length( ipw.xz - uPlayer.xz );
+  vLodFade.x = aFade.z > 0.0 ? smoothstep( aFade.x - aFade.z, aFade.x, dd ) : 1.0;
+  vLodFade.y = aFade.w > 0.0 ? smoothstep( aFade.y - aFade.w, aFade.y, dd ) : 0.0;
+}
+#endif`;
+export const FADE_FRAG_PARS = /* glsl */ `
+varying vec2 vLodFade;` + BAYER_GLSL;
+export const FADE_FRAG = /* glsl */ `
+{ float lb = bayer4( gl_FragCoord.xy + vec2( 1.0, 2.0 ) ); if ( lb >= vLodFade.x || lb < vLodFade.y ) discard; }`;
+export function addLodFade(material) {
+  const prev = material.onBeforeCompile;
+  material.onBeforeCompile = (shader, r) => {
+    if (prev) prev(shader, r);
+    shader.uniforms.uPlayer = G.uPlayer;
+    shader.vertexShader = FADE_VERT_PARS + '\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + FADE_VERT)
+      // an instance wholly faded out is dropped before it is rasterised at all
+      .replace('#include <project_vertex>', '#include <project_vertex>\n#ifdef USE_INSTANCING\nif (vLodFade.x <= 0.0 || vLodFade.y >= 1.0) gl_Position = vec4(0.0, 0.0, -2.0, 1.0);\n#endif');
+    shader.fragmentShader = FADE_FRAG_PARS + '\n' + shader.fragmentShader.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n' + FADE_FRAG);
+  };
+  const key = material.customProgramCacheKey ? material.customProgramCacheKey.bind(material) : () => '';
+  material.customProgramCacheKey = () => key() + '_lodfade';
+  return material;
+}
+
 // ---------------------------------------------------------------- pixel clumps
 // Camera-facing branch sprites, shaded through a hand-picked colour ramp with
 // ordered dithering so every tree reads as painted pixel art.
@@ -387,6 +434,9 @@ export function createClumpMaterial(atlas) {
       varying vec2 vUv;
       varying float vSnow, vLight, vVar;
       #include <fog_pars_vertex>
+      attribute vec4 aFade;
+      uniform vec3 uPlayer;
+      varying vec2 vLodFade;
       void main(){
         vUv = aClump.xy; vSnow = aClump.z; vVar = aClump.w;
         mat4 im = mat4(1.0);
@@ -407,6 +457,7 @@ export function createClumpMaterial(atlas) {
         gl_Position = projectionMatrix * mvPosition;
         vec3 n = normalize(mat3(modelMatrix) * mat3(im) * normal);
         vLight = 0.7 + 0.32 * max(dot(n, uKey), 0.0) + 0.16 * n.y;
+        ${FADE_VERT}
         #include <fog_vertex>
       }`,
     fragmentShader: /* glsl */ `
@@ -416,12 +467,14 @@ export function createClumpMaterial(atlas) {
       uniform float uAccum;
       varying vec2 vUv;
       varying float vSnow, vLight, vVar;
+      ${FADE_FRAG_PARS}
       #include <fog_pars_fragment>
       float bay(vec2 fc){ vec2 a1 = floor(fc); vec2 a2 = floor(0.5 * a1);
         return fract(dot(a2, vec2(0.5, a2.y * 0.75))) * 0.25 + fract(dot(a1, vec2(0.5, a1.y * 0.75))); }
       void main(){
         vec4 t = texture2D(tAtlas, vUv);
         if (t.a < 0.5) discard;
+        ${FADE_FRAG}
         float b = bay(gl_FragCoord.xy);
         #ifdef USE_FOG
         {

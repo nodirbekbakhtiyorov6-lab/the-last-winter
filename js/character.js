@@ -7,7 +7,7 @@
 // layers (leaning into the wind, shielding the face, shivering, hugging,
 // warming hands at the fire, staggering in gusts).
 import * as THREE from 'three';
-import { clamp, lerp, smoothstep, damp } from './util.js?v=1796686236';
+import { clamp, lerp, smoothstep, damp } from './util.js?v=1796725225';
 
 // ------------------------------------------------------------ skin builder
 // Tubes made of elliptical rings; every ring carries its own bone weights,

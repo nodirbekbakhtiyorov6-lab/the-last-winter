@@ -6,8 +6,8 @@
 // tries to get round you. The staff knocks a wolf back; two good blows and it
 // runs. Space springs aside, and while you are springing nothing can touch you.
 import * as THREE from 'three';
-import { terrainHeight, lakeDist, LAYOUT } from './terrain.js?v=1796686236';
-import { clamp, damp, angleDiff, lerp } from './util.js?v=1796686236';
+import { terrainHeight, lakeDist, LAYOUT } from './terrain.js?v=1796725225';
+import { clamp, damp, angleDiff, lerp } from './util.js?v=1796725225';
 
 const TAU = Math.PI * 2;
 const SPHERE = new THREE.SphereGeometry(1, 10, 8);

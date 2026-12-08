@@ -4,9 +4,9 @@
 // and blue-green toward its broken edge, with a visible thickness), and
 // floes of loose plate ice drifting on the open water.
 import * as THREE from 'three';
-import { LAYOUT, iceEdge, lakePoint, shoreR, lakeDist } from './terrain.js?v=1796686236';
-import { mulberry32, vnoise, smoothstep, lerp } from './util.js?v=1796686236';
-import { G } from './shaders.js?v=1796686236';
+import { LAYOUT, iceEdge, lakePoint, shoreR, lakeDist } from './terrain.js?v=1796725225';
+import { mulberry32, vnoise, smoothstep, lerp } from './util.js?v=1796725225';
+import { G } from './shaders.js?v=1796725225';
 
 const LK = LAYOUT.lake;
 const WATER_Y = LK.y, ICE_TOP = LK.y + 0.075, ICE_BOT = LK.y - 0.04;
@@ -250,7 +250,7 @@ export class Lake {
     if (this.rt.width !== rw || this.rt.height !== rh) this.rt.setSize(rw, rh);
     // mirror the camera in the water plane
     const mc = this.mirrorCam;
-    mc.copy(camera, false);
+    mc.copy(camera, false); mc.layers.set(0);
     mc.position.copy(camera.position); mc.position.y = 2 * WATER_Y - camera.position.y;
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
     fwd.y = -fwd.y;

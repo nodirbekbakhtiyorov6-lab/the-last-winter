@@ -6,14 +6,14 @@
 // around you.
 import * as THREE from 'three';
 import { mergeGeometries } from '../lib/BufferGeometryUtils.js';
-import { mulberry32, vnoise, clamp, lerp, smoothstep } from './util.js?v=1796686236';
+import { mulberry32, vnoise, clamp, lerp, smoothstep } from './util.js?v=1796725225';
 import {
   terrainHeight, terrainNormal, keepClear, roadDist, riverAt, riverLevel, lakeDistWorld, lakeShorePoint, forestDensity,
   plainsMask, mountainMask, wildsMask, ruinsMask, regionAt, REGION_NAMES, PLACES, LAKES, RIVERS, ROADS, WORLD, HOME_R, LAYOUT,
-} from './terrain.js?v=1796686236';
-import { rockGeometry, crossQuad } from './props.js?v=1796686236';
-import { addWind } from './shaders.js?v=1796686236';
-import { NOTES, ENTRIES } from './story.js?v=1796686236';
+} from './terrain.js?v=1796725225';
+import { rockGeometry, crossQuad } from './props.js?v=1796725225';
+import { addWind } from './shaders.js?v=1796725225';
+import { NOTES, ENTRIES } from './story.js?v=1796725225';
 
 // ------------------------------------------------------------------ what is written out there
 Object.assign(NOTES, {
@@ -1021,5 +1021,8 @@ export function buildWorld(ctx) {
   };
   const marks = () => places.filter((P) => P.found).map((P) => ({ x: P.p.x, z: P.p.z, kind: 'p', label: P.p.name }));
 
-  return { group, update, prime, places, placesHTML, marks, store, regionNow: () => region, threads: THREAD_IDS };
+  // every place built up front, hidden (the loading screen pays for it once, not the journey)
+  function buildAll() { for (const P of places) if (!P.built) { buildPlace(P); P.group.visible = false; } }
+
+  return { group, update, prime, buildAll, places, placesHTML, marks, store, regionNow: () => region, threads: THREAD_IDS };
 }

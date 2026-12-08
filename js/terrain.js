@@ -1,8 +1,8 @@
 // Terrain: analytic height field (used both for the mesh and for physics),
 // the clearing, the trampled footpath and the layout of the vertical slice.
 import * as THREE from 'three';
-import { fbm, vnoise, smoothstep, lerp, distToPolyline, clamp } from './util.js?v=1796686236';
-import { addSnowSparkle, G } from './shaders.js?v=1796686236';
+import { fbm, vnoise, smoothstep, lerp, distToPolyline, clamp } from './util.js?v=1796725225';
+import { addSnowSparkle, G } from './shaders.js?v=1796725225';
 
 export const LAYOUT = {
   start: { x: -1.5, z: 15 },
@@ -28,8 +28,8 @@ export function keepClear(x, z, pad = 0) {
   if (Math.hypot(x - LAYOUT.camp.x, z - LAYOUT.camp.z) < 11 + pad) return true;
   if (worldClear(x, z, pad)) return true;
   if (Math.hypot(x - LAYOUT.hollow.x, z - LAYOUT.hollow.z) < 27 + pad) return true;
-  if (distToPolyline(x, z, NORTH_ROAD).d < 4.2 + pad) return true;
-  return distToPolyline(x, z, TRAIL).d < 1.6 + pad;
+  if (distToPolyline(x, z, NORTH_ROAD, 5 + pad).d < 4.2 + pad) return true;
+  return distToPolyline(x, z, TRAIL, 2 + pad).d < 1.6 + pad;
 }
 
 // frozen lake to the east, seen through a gap in the forest
@@ -86,12 +86,12 @@ export const PATH = [
 const CAB = LAYOUT.cabin;
 
 export function clearingMask(x, z) {
-  const p = distToPolyline(x, z, PATH).d;
+  const p = distToPolyline(x, z, PATH, 14).d;
   const path = 1 - smoothstep(5.5, 13, p);
   const settle = 1 - smoothstep(15, 26, Math.hypot(x - 7, z + 33));
   const start = 1 - smoothstep(9, 17, Math.hypot(x - LAYOUT.start.x, z - (LAYOUT.start.z + 2)));
   const lake = 1 - smoothstep(1.06, 1.3, lakeDist(x, z));
-  const vista = 1 - smoothstep(5, 11, distToPolyline(x, z, VISTA).d);
+  const vista = 1 - smoothstep(5, 11, distToPolyline(x, z, VISTA, 12).d);
   // a few organic bays in the clearing edge
   const n = (fbm(x * 0.07 + 40, z * 0.07 - 3, 3) - 0.5) * 0.7;
   return clamp(Math.max(path, settle, start, lake, vista) + n * 0.5, 0, 1);
@@ -130,7 +130,7 @@ function homeHeight(x, z, rim = true) {
   const mm = meadowMask(x, z);
   if (mm > 0) h = lerp(h, h * 0.6 + (fbm(x * 0.03, z * 0.03, 2) - 0.5) * 1.2, mm * 0.5);
   // slight trench of the trodden path
-  const pd = distToPolyline(x, z, PATH).d;
+  const pd = distToPolyline(x, z, PATH, 5).d;
   h -= (1 - smoothstep(0.3, 1.4, pd)) * 0.09;
   // wind-sculpted drifts in the open snow
   h += (fbm(x * 0.09 + 17, z * 0.045 - 3, 3) - 0.5) * 0.55 * m * smoothstep(1.2, 4, pd);
@@ -475,7 +475,7 @@ export function buildTerrain(textures, treeShade, nseg = 400, opts = {}) {
 
   const colorAt = (x, z, out, o) => {
     let cc = 1.0, b = 1.0;
-    const pd = distToPolyline(x, z, PATH).d;
+    const pd = distToPolyline(x, z, PATH, 3).d;
     const path = 1 - smoothstep(0.4, 1.6 + vnoise(x * 0.5, z * 0.5) * 0.8, pd);
     const trampled = path * (0.55 + vnoise(x * 3, z * 3) * 0.45);
     cc -= trampled * 0.12; b -= trampled * 0.08;
@@ -500,20 +500,21 @@ export function buildTerrain(textures, treeShade, nseg = 400, opts = {}) {
   };
 
   // fill heights / normals / colours for an n x n block of lattice vertices starting at (gi, gj)
-  function* fillBlock(gi, gj, n, P, N, C) {
-    const A = n + 2, H = new Float32Array(A * A);
+  // (st = 2: every other lattice vertex, for the coarse far tiles)
+  function* fillBlock(gi, gj, n, P, N, C, st = 1) {
+    const A = n + 2, H = new Float32Array(A * A), sc = cell * st;
     for (let j = 0; j < A; j++) {
-      for (let i = 0; i < A; i++) H[j * A + i] = terrainHeight(GX0 + (gi + i - 1) * cell, GZ0 + (gj + j - 1) * cell);
+      for (let i = 0; i < A; i++) H[j * A + i] = terrainHeight(GX0 + gi * cell + (i - 1) * sc, GZ0 + gj * cell + (j - 1) * sc);
       if (j % 10 === 9) yield;
     }
     for (let j = 0; j < n; j++) {
       for (let i = 0; i < n; i++) {
-        const k = j * n + i, x = GX0 + (gi + i) * cell, z = GZ0 + (gj + j) * cell;
+        const k = j * n + i, x = GX0 + gi * cell + i * sc, z = GZ0 + gj * cell + j * sc;
         const y = H[(j + 1) * A + i + 1];
         const hx = H[(j + 1) * A + i + 2] - H[(j + 1) * A + i], hz = H[(j + 2) * A + i + 1] - H[j * A + i + 1];
-        const nl = Math.hypot(hx, 2 * cell, hz);
+        const nl = Math.hypot(hx, 2 * sc, hz);
         if (P) { P[k * 3] = x; P[k * 3 + 1] = y; P[k * 3 + 2] = z; }
-        N[k * 3] = -hx / nl; N[k * 3 + 1] = 2 * cell / nl; N[k * 3 + 2] = -hz / nl;
+        N[k * 3] = -hx / nl; N[k * 3 + 1] = 2 * sc / nl; N[k * 3 + 2] = -hz / nl;
         colorAt(x, z, C, k * 3);
         if (!P) N[3 * n * n + k] = y; // window: heights after the normals
       }
@@ -527,11 +528,27 @@ export function buildTerrain(textures, treeShade, nseg = 400, opts = {}) {
     idx.push(a, b, d, b, cc, d);
   }
   const INDEX = new THREE.BufferAttribute(new Uint16Array(idx), 1);
+  // the same tile at half resolution (every other lattice vertex), for tiles far off in the haze
+  const idx2 = [];
+  for (let j = 0; j < TS; j += 2) for (let i = 0; i < TS; i += 2) {
+    const a = j * n1 + i, b = (j + 2) * n1 + i, cc = (j + 2) * n1 + i + 2, d = j * n1 + i + 2;
+    idx2.push(a, b, d, b, cc, d);
+  }
+  const INDEX2 = new THREE.BufferAttribute(new Uint16Array(idx2), 1);
+  // a coarse tile: built from every other lattice vertex only (a quarter of the work)
+  const TC = TS / 2, nc = TC + 1, idxc = [];
+  for (let j = 0; j < TC; j++) for (let i = 0; i < TC; i++) {
+    const a = j * nc + i, b = (j + 1) * nc + i, cc = (j + 1) * nc + i + 1, d = j * nc + i + 1;
+    idxc.push(a, b, d, b, cc, d);
+  }
+  const INDEXC = new THREE.BufferAttribute(new Uint16Array(idxc), 1);
+  const LOD_D = 120;
 
   const tiles = new Map();
-  function* tileJob(ti, tj, key) {
-    const n = n1, P = new Float32Array(n * n * 3), N = new Float32Array(n * n * 3), C = new Float32Array(n * n * 3);
-    yield* fillBlock(ti * TS, tj * TS, n, P, N, C);
+  let lastP = { x: c.x, z: c.z };
+  function* tileJob(ti, tj, key, coarse) {
+    const n = coarse ? nc : n1, P = new Float32Array(n * n * 3), N = new Float32Array(n * n * 3), C = new Float32Array(n * n * 3);
+    yield* fillBlock(ti * TS, tj * TS, n, P, N, C, coarse ? 2 : 1);
     const UV = new Float32Array(n * n * 2);
     for (let k = 0; k < n * n; k++) { UV[k * 2] = P[k * 3] * 0.5; UV[k * 2 + 1] = P[k * 3 + 2] * 0.5; }
     const g = new THREE.BufferGeometry();
@@ -539,11 +556,14 @@ export function buildTerrain(textures, treeShade, nseg = 400, opts = {}) {
     g.setAttribute('normal', new THREE.BufferAttribute(N, 3));
     g.setAttribute('color', new THREE.BufferAttribute(C, 3));
     g.setAttribute('uv', new THREE.BufferAttribute(UV, 2));
-    g.setIndex(INDEX);
+    g.setIndex(coarse ? INDEXC : tileDist(ti, tj, lastP) > LOD_D ? INDEX2 : INDEX);
     g.computeBoundingSphere();
     const m = new THREE.Mesh(g, snowMat);
     m.receiveShadow = true;
     m.matrixAutoUpdate = false;
+    m.userData.coarse = !!coarse;
+    const old = tiles.get(key);
+    if (old) { group.remove(old); old.geometry.dispose(); }
     group.add(m);
     tiles.set(key, m);
   }
@@ -594,11 +614,13 @@ export function buildTerrain(textures, treeShade, nseg = 400, opts = {}) {
     get tileCount() { return tiles.size; },
     // build everything needed around p right now (load, teleports)
     prime(p) {
-      for (const [ti, tj] of wanted(p)) { const key = ti + ',' + tj; if (!tiles.has(key)) run(tileJob(ti, tj, key)); }
+      lastP = p;
+      for (const [ti, tj, d] of wanted(p)) { const key = ti + ',' + tj; if (!tiles.has(key)) run(tileJob(ti, tj, key, d > LOD_D)); }
       startWindow(p); run(winJob); winJob = null;
       this.update(p, 0);
     },
     update(p, budgetMs = 4) {
+      lastP = p;
       // the window first: it must always cover the deep snow around you
       const lim = cell * 14;
       if (!winJob && (Math.abs(p.x - win.cx) > lim || Math.abs(p.z - win.cz) > lim)) startWindow(p);
@@ -611,14 +633,23 @@ export function buildTerrain(textures, treeShade, nseg = 400, opts = {}) {
       // tiles: queue missing ones nearest first, drop far ones
       this.frameN = (this.frameN || 0) + 1;
       if (this.frameN % 15 === 0 || !jobs.length) {
-        for (const [ti, tj] of wanted(p)) {
+        for (const [ti, tj, d] of wanted(p)) {
           const key = ti + ',' + tj;
           if (tiles.has(key) || pending.has(key)) continue;
-          pending.add(key); jobs.push([key, tileJob(ti, tj, key)]);
+          pending.add(key); jobs.push([key, tileJob(ti, tj, key, d > LOD_D)]);
         }
         for (const [key, m] of tiles) {
           const [ti, tj] = key.split(',').map(Number);
-          if (tileDist(ti, tj, p) > loadR + tileM * 1.2) { group.remove(m); m.geometry.dispose(); tiles.delete(key); }
+          const d = tileDist(ti, tj, p);
+          if (d > loadR + tileM * 1.2) { if (!pending.has(key)) { group.remove(m); m.geometry.dispose(); tiles.delete(key); } continue; }
+          // near tiles at full resolution, far ones at half (with a little hysteresis);
+          // a coarse tile coming near is rebuilt in full, ahead of everything else
+          if (m.userData.coarse) {
+            if (d < LOD_D - 10 && !pending.has(key)) { pending.add(key); jobs.unshift([key, tileJob(ti, tj, key, false)]); }
+            continue;
+          }
+          const want = d > LOD_D + (m.geometry.index === INDEX2 ? -10 : 10) ? INDEX2 : INDEX;
+          if (m.geometry.index !== want) m.geometry.setIndex(want);
         }
       }
       while (jobs.length && performance.now() - t0 < budgetMs) {

@@ -2,9 +2,10 @@
 // instancing (so frustum + shadow culling work), LODs, a hero tree for the
 // foreground and an endless ring of distant silhouettes.
 import * as THREE from 'three';
-import { mulberry32, lerp, smoothstep, fbm, vnoise, clamp, distToPolyline } from './util.js?v=1796686236';
-import { terrainHeight, clearingMask, meadowMask, keepClear, LAYOUT, PATH, WORLD, HOME_R, forestDensity, wildsMask, mountainMask } from './terrain.js?v=1796686236';
-import { addWind, createClumpMaterial } from './shaders.js?v=1796686236';
+import { mergeGeometries } from '../lib/BufferGeometryUtils.js';
+import { mulberry32, lerp, smoothstep, fbm, vnoise, clamp, distToPolyline } from './util.js?v=1796725225';
+import { terrainHeight, clearingMask, meadowMask, keepClear, LAYOUT, PATH, WORLD, HOME_R, forestDensity, wildsMask, mountainMask } from './terrain.js?v=1796725225';
+import { addWind, createClumpMaterial } from './shaders.js?v=1796725225';
 
 const C = (h) => new THREE.Color(h);
 const COL = {
@@ -255,7 +256,7 @@ export function buildForest(textures, quality, physics) {
       const r = Math.hypot(x - cx, z - cz);
       if (r > maxR) continue;
       const c = clearingMask(x, z);
-      const pd = distToPolyline(x, z, PATH).d;
+      const pd = distToPolyline(x, z, PATH, 4).d;
       if (pd < 3.2 || keepClear(x, z, 0.6)) continue;
       let nearB = false;
       for (const b of buildings) if (Math.hypot(x - b.x, z - b.z) < 7.5) nearB = true;
@@ -274,149 +275,176 @@ export function buildForest(textures, quality, physics) {
   const lone = [[11.5, -2, 0.6], [-7, -14, 1.0], [13, -18, 0.85], [-12, -24, 1.1], [0.5, -42, 1.0], [-3, 31, 1.1], [7, 25, 0.9], [-12, 2, 0.8]];
   for (const [x, z, s] of lone) trees.push({ x, z, r: Math.hypot(x - cx, z - cz), s, rot: rng() * 6.28, kind: Math.floor(rng() * 1e6), edge: 0 });
 
-  // ------------------------------------------------ instancing: far LOD by chunk + a detail ring that follows the player
-  // Every tree has a far (low) prototype and a near (detailed) one. Far trees are chunked
-  // instanced meshes; trees inside the ring around the player are hidden there (zero scale)
-  // and drawn instead from one instanced mesh per detailed prototype, rebuilt as you walk.
-  // Before this, only trees within ~50 m of the cabin were ever detailed: everywhere else
-  // you walked among coarse far-LOD cones whose foliage reached the ground.
-  const chunk = LITE ? 110 : 48;
-  const buckets = new Map();
+  // ------------------------------------------------ instancing: three rings drawn from shared pools
+  // Every tree, at home or out in the world, lives in one spatial index. Each time you move a few
+  // metres or turn the camera, the trees around you are sorted into three rings:
+  //   near  (< detailRadius): the detailed prototypes, all round you (they cast the shadows)
+  //   mid   (< MID):          the light prototypes, only those in front of the camera
+  //   far   (< VIEW):         a stack of cones a few dozen triangles big, in front of the camera
+  // and written into a handful of instanced meshes. The whole forest is then ~20 draws, however
+  // much of it is in sight, instead of one draw per chunk per material.
   const nearR = quality.detailRadius;
+  const MID = quality.lite ? 82 : 104;
+  const VIEW = quality.lite ? 235 : 290;
+  const NLOW = LITE ? 3 : low.length;
+  // per-prototype size of the far cone stack: crown radius and height of the light prototype
+  const lowDim = low.map((g) => {
+    const p = g.attributes.position; let R = 0, H = 0;
+    for (let i = 0; i < p.count; i++) { H = Math.max(H, p.getY(i)); R = Math.max(R, Math.hypot(p.getX(i), p.getZ(i))); }
+    return [R * 0.9, H];
+  });
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  const prepTree = (t) => {
+    t.lp = t.kind % NLOW;
+    q.setFromAxisAngle(up, t.rot);
+    sc.set(t.s, t.s * (0.92 + (t.kind % 17) / 17 * 0.2), t.s);
+    p.set(t.x, terrainHeight(t.x, t.z) - 0.25, t.z);
+    t.e = new Float32Array(16); m4.compose(p, q, sc).toArray(t.e);
+  };
   for (const t of trees) {
-    const lp = t.kind % (LITE ? 3 : low.length);
     let dp = t.kind % OLD0;
     if (t.s < 0.85 && t.edge > 0.3) dp = 2; // young
     // deep forest: old trees with bare lower trunks (walkable, readable)
     if (t.edge < 0.04 && (t.kind % 20) < 15) dp = OLD0 + (t.kind % 3);
     t.dp = dp;
-    const key = `${lp}_${Math.floor((t.x + 400) / chunk)}_${Math.floor((t.z + 400) / chunk)}`;
-    if (!buckets.has(key)) buckets.set(key, { geo: low[lp], items: [] });
-    buckets.get(key).items.push(t);
     t.H = detailed[dp].userData.height * t.s;
+    prepTree(t);
     // collision: the trunk as drawn (base radius of the prototype, scaled), not a padded guess
     if (t.r < LAYOUT.playRadius + 12) physics.addCircle(t.x, t.z, detailed[dp].userData.trunkR * t.s + 0.04);
   }
-
-  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-  const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
-  const treeMatrix = (t, out) => {
-    q.setFromAxisAngle(up, t.rot);
-    sc.set(t.s, t.s * (0.92 + (t.kind % 17) / 17 * 0.2), t.s);
-    p.set(t.x, terrainHeight(t.x, t.z) - 0.25, t.z);
-    return out.compose(p, q, sc);
-  };
-  for (const b of buckets.values()) {
-    const im = new THREE.InstancedMesh(b.geo, mats, b.items.length);
-    b.items.forEach((t, i) => { im.setMatrixAt(i, treeMatrix(t, m4)); t.far = im; t.fi = i; t.m = m4.clone(); });
-    im.instanceMatrix.needsUpdate = true;
-    im.computeBoundingSphere();
-    im.castShadow = false; im.receiveShadow = false;
-    group.add(im);
-  }
-  // spatial index for the ring
+  // spatial index
   const IDX = 24, idx = new Map();
-  for (const t of trees) { if (!t.far) continue; const k = Math.floor(t.x / IDX) + ',' + Math.floor(t.z / IDX); if (!idx.has(k)) idx.set(k, []); idx.get(k).push(t); }
-  const cap = Math.ceil(Math.PI * (nearR + 8) * (nearR + 8) / (quality.treeCell * quality.treeCell) * 1.2) + 40;
-  const nearMeshes = detailed.map((g) => {
-    const im = new THREE.InstancedMesh(g, mats, cap);
+  const file = (t) => { const k = Math.floor(t.x / IDX) + ',' + Math.floor(t.z / IDX); let c = idx.get(k); if (!c) { c = { x: (Math.floor(t.x / IDX) + 0.5) * IDX, z: (Math.floor(t.z / IDX) + 0.5) * IDX, list: [] }; idx.set(k, c); } c.list.push(t); };
+  for (const t of trees) file(t);
+
+  const pool = (geo, mat, cap, shadow) => {
+    const im = new THREE.InstancedMesh(geo, mat, cap);
     im.count = 0; im.frustumCulled = false;
-    im.castShadow = quality.shadows; im.receiveShadow = quality.shadows;
+    im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    im.castShadow = shadow; im.receiveShadow = shadow;
     group.add(im); return im;
-  });
-  let inRing = new Set(), lastX = 1e9, lastZ = 1e9;
-  const updateRing = (px, pz, force) => {
-    if (!force && Math.hypot(px - lastX, pz - lastZ) < 6) return false;
-    lastX = px; lastZ = pz;
-    const next = new Set();
-    const i0 = Math.floor((px - nearR) / IDX), i1 = Math.floor((px + nearR) / IDX), j0 = Math.floor((pz - nearR) / IDX), j1 = Math.floor((pz + nearR) / IDX);
-    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) for (const t of idx.get(i + ',' + j) || []) if (Math.hypot(t.x - px, t.z - pz) < nearR) next.add(t);
-    const dirty = new Set();
-    for (const t of inRing) if (!next.has(t)) { t.far.setMatrixAt(t.fi, t.m); dirty.add(t.far); }
-    for (const t of next) if (!inRing.has(t)) { t.far.setMatrixAt(t.fi, ZERO); dirty.add(t.far); }
-    for (const im of dirty) im.instanceMatrix.needsUpdate = true;
-    for (const im of nearMeshes) im.count = 0;
-    for (const t of next) { const im = nearMeshes[t.dp]; if (im.count >= cap) continue; im.setMatrixAt(im.count++, t.m); }
-    for (const im of nearMeshes) { im.instanceMatrix.needsUpdate = true; im.visible = im.count > 0; }
-    inRing = next;
-    return true;
   };
-  updateRing(LAYOUT.center.x, LAYOUT.center.z, true);
+  const dens = 1 / (quality.treeCell * quality.treeCell);
+  const capNear = Math.ceil(Math.PI * (nearR + 8) ** 2 * dens * 1.2) + 40;
+  const capMid = Math.ceil(Math.PI * MID * MID * dens * 0.75) + 60;
+  const capFar = Math.ceil(Math.PI * VIEW * VIEW * dens * 0.6) + 200;
+  const nearMeshes = detailed.map((g) => pool(g, mats, capNear, quality.shadows));
+  const midMeshes = low.slice(0, NLOW).map((g) => pool(g, mats, capMid, false));
+  const farMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const farMesh = pool(makeFarTree(), farMat, capFar, false);
+  const all = [...nearMeshes, ...midMeshes, farMesh];
+
+  const put = (im, e, kR, kH) => {
+    if (im.count >= im.instanceMatrix.count) return;
+    const a = im.instanceMatrix.array, o = im.count++ * 16;
+    if (kR === undefined) { for (let i = 0; i < 16; i++) a[o + i] = e[i]; return; }
+    a[o] = e[0] * kR; a[o + 1] = e[1] * kR; a[o + 2] = e[2] * kR; a[o + 3] = 0;
+    a[o + 4] = e[4] * kH; a[o + 5] = e[5] * kH; a[o + 6] = e[6] * kH; a[o + 7] = 0;
+    a[o + 8] = e[8] * kR; a[o + 9] = e[9] * kR; a[o + 10] = e[10] * kR; a[o + 11] = 0;
+    a[o + 12] = e[12]; a[o + 13] = e[13] - 0.3; a[o + 14] = e[14]; a[o + 15] = 1;
+  };
+  const RF = { x: 1e9, z: 1e9, yaw: 0, force: true, n: 0 };
+  const fwd = new THREE.Vector3();
+  const refill = (px, pz, cam) => {
+    let fx = 0, fz = -1, cosA = -2;
+    if (cam) {
+      cam.getWorldDirection(fwd); const l = Math.hypot(fwd.x, fwd.z);
+      if (l > 0.05) {
+        fx = fwd.x / l; fz = fwd.z / l;
+        // half the horizontal field of view, plus a margin so a small turn does not need a refill
+        const half = Math.atan(Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) * cam.aspect) + 0.42;
+        cosA = half >= Math.PI ? -2 : Math.cos(half);
+      }
+    }
+    for (const im of all) im.count = 0;
+    const n2 = nearR * nearR, m2 = MID * MID, v2 = VIEW * VIEW, cr = IDX * 0.75;
+    const i0 = Math.floor((px - VIEW) / IDX), i1 = Math.floor((px + VIEW) / IDX), j0 = Math.floor((pz - VIEW) / IDX), j1 = Math.floor((pz + VIEW) / IDX);
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+      const c = idx.get(i + ',' + j); if (!c) continue;
+      const cx = c.x - px, cz = c.z - pz, cd = Math.hypot(cx, cz);
+      if (cd - cr > VIEW) continue;
+      // whole cell behind you and past the near ring: skip it
+      if (cd > nearR + cr && cosA > -1 && (cx * fx + cz * fz) < cosA * cd - cr) continue;
+      for (const t of c.list) {
+        const dx = t.x - px, dz = t.z - pz, d2 = dx * dx + dz * dz;
+        if (d2 < n2) { put(nearMeshes[t.dp], t.e); continue; }
+        if (d2 > v2) continue;
+        if (cosA > -1 && (dx * fx + dz * fz) < cosA * Math.sqrt(d2) - 6) continue;
+        if (d2 < m2) put(midMeshes[t.lp], t.e);
+        else { const D = lowDim[t.lp]; put(farMesh, t.e, D[0], D[1]); }
+      }
+    }
+    for (const im of all) {
+      const at = im.instanceMatrix; at.clearUpdateRanges(); at.addUpdateRange(0, im.count * 16); at.needsUpdate = true;
+      im.visible = im.count > 0;
+    }
+    RF.x = px; RF.z = pz; RF.yaw = Math.atan2(fx, fz); RF.force = false; RF.n++;
+  };
 
   // ------------------------------------------------ the wider world: sectors of forest grown on demand
   // Every 128 m sector is seeded from its coordinates, so the same trees always grow in the same
-  // places. A sector is grown (trees, trunk colliders, far-LOD meshes) when it comes within sight;
-  // its meshes are hidden again when you are far away.
+  // places. A sector is grown (trees, trunk colliders) a few rows per frame when it comes in sight.
   const SECT = 128, sectors = new Map();
   const cellO = quality.treeCell * 1.12;
-  const VIEW = quality.lite ? 250 : 320;
-  const farMeshes = [...group.children.filter((o) => o.isInstancedMesh && !nearMeshes.includes(o))].map((im) => ({ im, c: im.boundingSphere.center.clone(), r: im.boundingSphere.radius }));
-  const growSector = (si, sj) => {
-    const key = si + ',' + sj;
-    if (sectors.has(key)) return;
+  function* sectorJob(si, sj) {
     const rs = mulberry32(((si * 73856093) ^ (sj * 19349663) ^ 0x5bd1e995) >>> 0);
     const list = [];
-    for (let gx = 0; gx < SECT; gx += cellO) for (let gz = 0; gz < SECT; gz += cellO) {
-      const x = si * SECT + gx + rs() * cellO, z = sj * SECT + gz + rs() * cellO;
-      const a = rs(), b = rs(), kind = Math.floor(rs() * 1e6), rot = rs() * Math.PI * 2;
-      const r = Math.hypot(x - cx, z - cz);
-      if (r < maxR || x < WORLD.x0 + 10 || x > WORLD.x1 - 10 || z < WORLD.z0 + 10 || z > WORLD.z1 - 10) continue;
-      const dens = forestDensity(x, z);
-      if (a > dens * 0.95 || keepClear(x, z, 0.6)) continue;
-      if (mountainMask(x, z) > 0.3) { // nothing roots on the cliffs
-        const e = 1.5, sl = Math.hypot(terrainHeight(x + e, z) - terrainHeight(x - e, z), terrainHeight(x, z + e) - terrainHeight(x, z - e)) / (2 * e);
-        if (sl > 0.9) continue;
+    for (let gx = 0; gx < SECT; gx += cellO) {
+      for (let gz = 0; gz < SECT; gz += cellO) {
+        const x = si * SECT + gx + rs() * cellO, z = sj * SECT + gz + rs() * cellO;
+        const a = rs(), b = rs(), kind = Math.floor(rs() * 1e6), rot = rs() * Math.PI * 2;
+        const r = Math.hypot(x - cx, z - cz);
+        if (r < maxR || x < WORLD.x0 + 10 || x > WORLD.x1 - 10 || z < WORLD.z0 + 10 || z > WORLD.z1 - 10) continue;
+        const dens = forestDensity(x, z);
+        if (a > dens * 0.95 || keepClear(x, z, 0.6)) continue;
+        if (mountainMask(x, z) > 0.3) { // nothing roots on the cliffs
+          const e = 1.5, sl = Math.hypot(terrainHeight(x + e, z) - terrainHeight(x - e, z), terrainHeight(x, z + e) - terrainHeight(x, z - e)) / (2 * e);
+          if (sl > 0.9) continue;
+        }
+        const t = { x, z, r, s: lerp(0.75, 1.3, b) * (dens < 0.3 ? 0.85 : 1), rot, kind, edge: dens < 0.35 ? 0.5 : dens > 0.7 ? 0 : 0.2 };
+        t.dp = t.kind % OLD0;
+        if (t.s < 0.85 && t.edge > 0.3) t.dp = 2;
+        if (t.edge < 0.04 && (t.kind % 20) < 15) t.dp = OLD0 + (t.kind % 3);
+        if (wildsMask(x, z) > 0.4 && (t.kind % 10) < 4) t.dp = DEAD0 + (t.kind % 2);
+        t.H = detailed[t.dp].userData.height * t.s;
+        prepTree(t);
+        list.push(t);
       }
-      const t = { x, z, r, s: lerp(0.75, 1.3, b) * (dens < 0.3 ? 0.85 : 1), rot, kind, edge: dens < 0.35 ? 0.5 : dens > 0.7 ? 0 : 0.2 };
-      t.dp = t.kind % OLD0;
-      if (t.s < 0.85 && t.edge > 0.3) t.dp = 2;
-      if (t.edge < 0.04 && (t.kind % 20) < 15) t.dp = OLD0 + (t.kind % 3);
-      if (wildsMask(x, z) > 0.4 && (t.kind % 10) < 4) t.dp = DEAD0 + (t.kind % 2);
-      t.H = detailed[t.dp].userData.height * t.s;
-      physics.addCircle(x, z, detailed[t.dp].userData.trunkR * t.s + 0.04);
-      list.push(t);
+      yield;
     }
-    const byProto = new Map();
-    for (const t of list) { const lp = t.kind % (LITE ? 3 : low.length); if (!byProto.has(lp)) byProto.set(lp, []); byProto.get(lp).push(t); }
-    const meshes = [];
-    for (const [lp, items] of byProto) {
-      const im = new THREE.InstancedMesh(low[lp], mats, items.length);
-      items.forEach((t, i) => { im.setMatrixAt(i, treeMatrix(t, m4)); t.far = im; t.fi = i; t.m = m4.clone(); });
-      im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere();
-      group.add(im);
-      const fm = { im, c: im.boundingSphere.center.clone(), r: im.boundingSphere.radius };
-      farMeshes.push(fm); meshes.push(fm);
-    }
-    for (const t of list) { const k = Math.floor(t.x / IDX) + ',' + Math.floor(t.z / IDX); if (!idx.has(k)) idx.set(k, []); idx.get(k).push(t); }
-    sectors.set(key, { list, meshes });
-    return list.length;
-  };
-  const visibility = (px, pz) => {
-    for (const f of farMeshes) f.im.visible = Math.hypot(f.c.x - px, f.c.z - pz) - f.r < VIEW;
-  };
-  let frameN = 0;
-  const updateWorld = (px, pz) => {
-    frameN++;
-    // grow the nearest missing sector in sight (the one you stand in at once)
-    const si0 = Math.floor(px / SECT), sj0 = Math.floor(pz / SECT);
-    let grew = false;
-    if (!sectors.has(si0 + ',' + sj0)) { growSector(si0, sj0); grew = true; }
-    else if (frameN % 3 === 0) {
+    // the sector goes live all at once: colliders and the index
+    for (const t of list) { physics.addCircle(t.x, t.z, detailed[t.dp].userData.trunkR * t.s + 0.04); file(t); }
+    sectors.set(si + ',' + sj, { list });
+    RF.force = true;
+  }
+  const growSector = (si, sj) => { const g = sectorJob(si, sj); while (!g.next().done); return sectors.get(si + ',' + sj).list.length; };
+  let job = null, jobKey = null;
+  const outside = (i, j) => { const ccx = (i + 0.5) * SECT, ccz = (j + 0.5) * SECT; return ccx < WORLD.x0 - SECT || ccx > WORLD.x1 + SECT || ccz < WORLD.z0 - SECT || ccz > WORLD.z1 + SECT; };
+  const updateWorld = (px, pz, cam, budget = 2.5) => {
+    const t0 = performance.now();
+    // the sector you stand in is grown at once; the rest a little each frame, nearest first
+    const si0 = Math.floor(px / SECT), sj0 = Math.floor(pz / SECT), k0 = si0 + ',' + sj0;
+    if (!sectors.has(k0) && !outside(si0, sj0)) { if (jobKey === k0) { while (!job.next().done); job = null; jobKey = null; } else growSector(si0, sj0); }
+    if (!job) {
       const R = Math.ceil(VIEW / SECT) + 1;
       let best = null, bd = 1e9;
       for (let i = si0 - R; i <= si0 + R; i++) for (let j = sj0 - R; j <= sj0 + R; j++) {
-        if (sectors.has(i + ',' + j)) continue;
-        const ccx = (i + 0.5) * SECT, ccz = (j + 0.5) * SECT;
-        if (ccx < WORLD.x0 - SECT || ccx > WORLD.x1 + SECT || ccz < WORLD.z0 - SECT || ccz > WORLD.z1 + SECT) { sectors.set(i + ',' + j, { list: [], meshes: [] }); continue; }
-        const d = Math.hypot(ccx - px, ccz - pz);
+        const k = i + ',' + j;
+        if (sectors.has(k)) continue;
+        if (outside(i, j)) { sectors.set(k, { list: [] }); continue; }
+        const d = Math.hypot((i + 0.5) * SECT - px, (j + 0.5) * SECT - pz);
         if (d < VIEW + SECT && d < bd) { bd = d; best = [i, j]; }
       }
-      if (best) { growSector(best[0], best[1]); grew = true; }
+      if (best) { job = sectorJob(best[0], best[1]); jobKey = best[0] + ',' + best[1]; }
     }
-    if (grew || frameN % 12 === 0) visibility(px, pz);
-    if (grew) updateRing(px, pz, true);
-    else updateRing(px, pz, false);
+    while (job && performance.now() - t0 < budget) if (job.next().done) { job = null; jobKey = null; }
+    // re-sort the rings when you have moved or turned enough
+    let yaw = RF.yaw;
+    if (cam) { cam.getWorldDirection(fwd); yaw = Math.atan2(fwd.x, fwd.z); }
+    let dy = Math.abs(yaw - RF.yaw); if (dy > Math.PI) dy = 2 * Math.PI - dy;
+    if (RF.force || Math.hypot(px - RF.x, pz - RF.z) > 3 || dy > 0.18) refill(px, pz, cam);
   };
+  refill(LAYOUT.center.x, LAYOUT.center.z, null);
   // the ground under the canopy: the exact shade map at home, the forest's density further out
   const shadeWorld = (x, z) => forestDensity(x, z) * 0.5 + (vnoise(x * 0.05, z * 0.05) - 0.5) * 0.08;
 
@@ -469,7 +497,7 @@ export function buildForest(textures, quality, physics) {
     const w = smoothstep(HOME_R - 20, HOME_R + 20, r);
     return lerp(r < 200 * 1.41 ? treeShade(x, z) : 0.55, clamp(shadeWorld(x, z), 0, 1), w);
   };
-  return { group, trees, treeShade: treeShadeAll, materials: { barkMat, folMat }, update: (pos) => updateWorld(pos.x, pos.z), ring: () => inRing.size, sectors, growSector };
+  return { group, trees, treeShade: treeShadeAll, materials: { barkMat, folMat }, update: (pos, cam) => updateWorld(pos.x, pos.z, cam), ring: () => nearMeshes.reduce((a, m) => a + m.count, 0), stats: () => all.map((m) => m.count), refill: () => { RF.force = true; }, sectors, growSector };
 }
 
 function makePineMesh(mats, seed, P) {
@@ -539,43 +567,58 @@ function makeHeroTree(mats, textures) {
     r.rotation.set(Math.cos(a) * 1.3, 0, -Math.sin(a) * 1.3);
     tree.add(r);
   }
+  // the branches, their snow and the roots never move: bake them into one mesh per material
+  // (a hundred-odd little draws become two)
+  tree.updateMatrixWorld(true);
+  const byMat = new Map();
+  tree.traverse((o) => {
+    if (!o.isMesh || o === mesh) return;
+    const g = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()).applyMatrix4(o.matrixWorld);
+    for (const n of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(n)) g.deleteAttribute(n);
+    if (!byMat.has(o.material)) byMat.set(o.material, []);
+    byMat.get(o.material).push(g);
+  });
+  for (const c of tree.children.slice()) if (c !== mesh) tree.remove(c);
+  for (const [mat, geos] of byMat) {
+    const m = new THREE.Mesh(mergeGeometries(geos), mat);
+    m.castShadow = true; m.receiveShadow = true;
+    tree.add(m);
+  }
   return tree;
 }
 
-function buildFarForest(quality) {
-  const geo = new THREE.ConeGeometry(1, 1, 6, 3, true).toNonIndexed();
-  geo.translate(0, 0.5, 0);
-  const pos = geo.attributes.position;
-  const col = new Float32Array(pos.count * 3);
-  const dark = new THREE.Color('#1c2a36'), snow = new THREE.Color('#9fb1c4');
-  for (let i = 0; i < pos.count; i += 3) {
-    const y = (pos.getY(i) + pos.getY(i + 1) + pos.getY(i + 2)) / 3;
-    const c = (i / 3) % 2 === 0 && y > 0.2 ? snow : dark;
-    for (let k = 0; k < 3; k++) { col[(i + k) * 3] = c.r; col[(i + k) * 3 + 1] = c.g; col[(i + k) * 3 + 2] = c.b; }
-  }
-  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  geo.computeVertexNormals();
-  const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  const rng = mulberry32(555);
-  const items = [];
-  const cx = LAYOUT.center.x, cz = LAYOUT.center.z;
-  for (let gx = -600; gx < 600; gx += quality.farCell) {
-    for (let gz = -600; gz < 600; gz += quality.farCell) {
-      const x = cx + gx + rng() * quality.farCell, z = cz + gz + rng() * quality.farCell;
-      const r = Math.hypot(x - cx, z - cz);
-      if (r < 255 || r > 600) continue;
-      if (clearingMask(x, z) > 0.5) continue;
-      if (rng() > 0.55 + fbm(x * 0.01, z * 0.01, 2) * 0.5) continue;
-      items.push([x, z, 14 + rng() * 14]);
+// A far tree: a trunk and three stacked six-sided cones, about thirty triangles, unit height and
+// crown radius (each instance is scaled to the light prototype it stands in for). Snow-pale at
+// the tip of each tier, needle-dark at its skirt, like the real crowns seen through the haze.
+function makeFarTree() {
+  const pos = [], col = [];
+  const snow = new THREE.Color('#8496a8'), mid = new THREE.Color('#2b3c4c'), dark = new THREE.Color('#121c25'), bark = new THREE.Color('#2a2c30');
+  const push = (p, c) => { pos.push(p[0], p[1], p[2]); col.push(c.r, c.g, c.b); };
+  const S = 6;
+  const tiers = [[0.16, 0.5, 1.0], [0.42, 0.42, 0.74], [0.64, 0.36, 0.46]];
+  for (const [y0, h, r] of tiers) {
+    const rot = y0 * 7;
+    for (let k = 0; k < S; k++) {
+      const a0 = rot + (k / S) * Math.PI * 2, a1 = rot + ((k + 1) / S) * Math.PI * 2;
+      const c = k % 2 ? mid : dark;
+      push([0, y0 + h, 0], snow); push([Math.sin(a0) * r, y0 - r * 0.12, Math.cos(a0) * r], c); push([Math.sin(a1) * r, y0 - r * 0.12, Math.cos(a1) * r], c);
     }
   }
-  const im = new THREE.InstancedMesh(geo, mat, items.length);
-  const m4 = new THREE.Matrix4();
-  items.forEach(([x, z, h], i) => {
-    m4.makeScale(h * 0.24, h, h * 0.24);
-    m4.setPosition(x, terrainHeight(x, z) - 1, z);
-    im.setMatrixAt(i, m4);
-  });
-  im.computeBoundingSphere();
-  return im;
+  // spire
+  for (let k = 0; k < 3; k++) {
+    const a0 = (k / 3) * Math.PI * 2, a1 = ((k + 1) / 3) * Math.PI * 2;
+    push([0, 1.04, 0], snow); push([Math.sin(a0) * 0.16, 0.86, Math.cos(a0) * 0.16], mid); push([Math.sin(a1) * 0.16, 0.86, Math.cos(a1) * 0.16], mid);
+  }
+  // trunk under the skirt
+  for (let k = 0; k < 4; k++) {
+    const a0 = (k / 4) * Math.PI * 2, a1 = ((k + 1) / 4) * Math.PI * 2, r = 0.05;
+    const b0 = [Math.sin(a0) * r, 0, Math.cos(a0) * r], b1 = [Math.sin(a1) * r, 0, Math.cos(a1) * r];
+    const t0 = [b0[0], 0.2, b0[2]], t1 = [b1[0], 0.2, b1[2]];
+    push(b0, bark); push(b1, bark); push(t0, bark); push(b1, bark); push(t1, bark); push(t0, bark);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.computeVertexNormals();
+  return g;
 }

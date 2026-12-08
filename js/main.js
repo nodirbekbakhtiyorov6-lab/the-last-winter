@@ -1,27 +1,27 @@
 // THE LAST WINTER — boot, renderer, game loop, player controller, camera.
 import * as THREE from 'three';
-import { G, SUN_DIR, patchFogChunks, createSkyMaterial, createPostMaterial } from './shaders.js?v=1796686236';
-import { createTextures } from './textures.js?v=1796686236';
-import { buildTerrain, terrainHeight, iceAt, openWaterAt, lakeDist, LAYOUT, PATH, WORLD, regionAt, REGION_NAMES, plainsMask } from './terrain.js?v=1796686236';
-import { Lake } from './lake.js?v=1796686236';
-import { buildForest } from './trees.js?v=1796686236';
-import { buildProps } from './props.js?v=1796686236';
-import { buildSettlement } from './cabin.js?v=1796686236';
-import { Physics } from './physics.js?v=1796686236';
-import { Traveler } from './character.js?v=1796686236';
-import { Cloak } from './cloth.js?v=1796686236';
-import { DeepSnow } from './snow.js?v=1796686236';
-import { Reindeer } from './reindeer.js?v=1796686236';
-import { Wildlife } from './wildlife.js?v=1796686236';
-import { Story, NOTES } from './story.js?v=1796686236';
-import { CartoMap } from './map.js?v=1796686236';
-import { CartoMap as WorldMap, SHEET as WSHEET } from './map.js?v=1796686236&sheet=world';
-import { Combat } from './combat.js?v=1796686236';
-import { Atmosphere } from './effects.js?v=1796686236';
-import { buildWorld } from './world.js?v=1796686236';
-import { Soundscape } from './audio.js?v=1796686236';
-import { Input } from './input.js?v=1796686236';
-import { clamp, damp, angleDiff, lerp, smoothstep } from './util.js?v=1796686236';
+import { G, SUN_DIR, patchFogChunks, createSkyMaterial, createPostMaterial } from './shaders.js?v=1796725225';
+import { createTextures } from './textures.js?v=1796725225';
+import { buildTerrain, terrainHeight, iceAt, openWaterAt, lakeDist, LAYOUT, PATH, WORLD, regionAt, REGION_NAMES, plainsMask } from './terrain.js?v=1796725225';
+import { Lake } from './lake.js?v=1796725225';
+import { buildForest } from './trees.js?v=1796725225';
+import { buildProps } from './props.js?v=1796725225';
+import { buildSettlement } from './cabin.js?v=1796725225';
+import { Physics } from './physics.js?v=1796725225';
+import { Traveler } from './character.js?v=1796725225';
+import { Cloak } from './cloth.js?v=1796725225';
+import { DeepSnow } from './snow.js?v=1796725225';
+import { Reindeer } from './reindeer.js?v=1796725225';
+import { Wildlife } from './wildlife.js?v=1796725225';
+import { Story, NOTES } from './story.js?v=1796725225';
+import { CartoMap } from './map.js?v=1796725225';
+import { CartoMap as WorldMap, SHEET as WSHEET } from './map.js?v=1796725225&sheet=world';
+import { Combat } from './combat.js?v=1796725225';
+import { Atmosphere } from './effects.js?v=1796725225';
+import { buildWorld } from './world.js?v=1796725225';
+import { Soundscape } from './audio.js?v=1796725225';
+import { Input } from './input.js?v=1796725225';
+import { clamp, damp, angleDiff, lerp, smoothstep } from './util.js?v=1796725225';
 
 patchFogChunks();
 
@@ -1399,7 +1399,7 @@ function frame() {
   });
 
   wildlife.update(dt, time, P.pos, camera, state !== 'sleeping');
-  forest.update(P.pos);
+  forest.update(P.pos, camera);
   world.update(P.pos, dt);
   // far out in the world the border country's own clutter is lost in the snow: stop drawing it
   {
@@ -1435,8 +1435,36 @@ function frame() {
 }
 
 // warm up shaders behind the loading screen, then reveal the title
-requestAnimationFrame(() => {
-  renderer.compile(scene, camera);
+// the lake's mirror pass draws only what shows in a reflection: not the ground clutter, the deep
+// snow or the falling flakes (layer 1 is seen by the main camera and the shadow camera only)
+camera.layers.enable(1); key.shadow.camera.layers.enable(1);
+for (const o of [props.group, deep.mesh]) o.traverse((c) => c.layers.set(1));
+scene.traverse((o) => { if (o.isPoints) o.layers.set(1); });
+// Warm-up behind the loading screen: every place in the world is built (hidden), then every
+// shader the journey will need is compiled at once, in parallel where the browser can, so that
+// nothing has to be built or compiled on the road (on Macs a single late shader is a freeze).
+async function warmUp() {
+  world.buildAll();
+  const lit = new Set(); scene.traverseVisible((o) => { if (o.isLight) lit.add(o); });
+  const forced = [];
+  scene.traverse((o) => { if (!o.visible && !o.isLight) { o.visible = true; forced.push(o); } });
+  const dimmed = []; scene.traverse((o) => { if (o.isLight && o.visible && !lit.has(o)) { o.visible = false; dimmed.push(o); } });
+  // compile for the target the scene is really drawn into (linear colour, not the screen's sRGB:
+  // compiling for the screen gave every shader the wrong key, and they were all built again later)
+  renderer.setRenderTarget(rt);
+  try {
+    if (renderer.compileAsync) await renderer.compileAsync(scene, camera); else renderer.compile(scene, camera);
+    // one hidden frame with everything showing: builds the shadow-pass variants as well
+    renderer.setRenderTarget(rt);
+    renderer.render(scene, camera);
+  } catch (e) { console.warn('warm-up', e); }
+  renderer.setRenderTarget(null);
+  for (const o of forced) o.visible = false;
+  for (const o of dimmed) o.visible = true;
+  renderer.compile(postScene, postCam);
+}
+requestAnimationFrame(async () => {
+  await warmUp();
   updateTitleCamera(0.016);
   clock.getDelta();
   if (params.has('skipintro')) { state = 'gate'; begin(); }

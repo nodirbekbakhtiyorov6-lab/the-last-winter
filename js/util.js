@@ -52,23 +52,38 @@ export function fbm(x, y, oct = 4) {
   return s / n;
 }
 
-// distance from point to polyline, returns {d, t} where t = param along the whole line (0..1)
-export function distToPolyline(px, pz, pts) {
-  let best = Infinity, bestT = 0, acc = 0, total = 0;
-  for (let i = 0; i < pts.length - 1; i++) total += Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+// distance from point to polyline, returns {d, t} where t = param along the whole line (0..1).
+// Segments, lengths and bounds are worked out once per polyline. With maxD, a point whose distance
+// to the line's bounding box is already beyond maxD returns at once (d is then only a lower bound).
+const PL = new WeakMap();
+function prepPolyline(pts) {
+  let c = PL.get(pts);
+  if (c) return c;
+  const segs = []; let total = 0, x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (let i = 0; i < pts.length; i++) { x0 = Math.min(x0, pts[i][0]); x1 = Math.max(x1, pts[i][0]); z0 = Math.min(z0, pts[i][1]); z1 = Math.max(z1, pts[i][1]); }
   for (let i = 0; i < pts.length - 1; i++) {
-    const [ax, az] = pts[i], [bx, bz] = pts[i + 1];
-    const dx = bx - ax, dz = bz - az;
-    const len2 = dx * dx + dz * dz;
-    let t = ((px - ax) * dx + (pz - az) * dz) / len2;
-    t = clamp(t, 0, 1);
-    const qx = ax + dx * t, qz = az + dz * t;
-    const d = Math.hypot(px - qx, pz - qz);
-    const segLen = Math.sqrt(len2);
-    if (d < best) { best = d; bestT = (acc + segLen * t) / total; }
-    acc += segLen;
+    const ax = pts[i][0], az = pts[i][1], dx = pts[i + 1][0] - ax, dz = pts[i + 1][1] - az, len2 = dx * dx + dz * dz, len = Math.sqrt(len2);
+    segs.push({ ax, az, dx, dz, il2: len2 > 0 ? 1 / len2 : 0, len, acc: total });
+    total += len;
   }
-  return { d: best, t: bestT };
+  c = { segs, total: total || 1, x0, x1, z0, z1 };
+  PL.set(pts, c);
+  return c;
+}
+export function distToPolyline(px, pz, pts, maxD = Infinity) {
+  const c = prepPolyline(pts);
+  if (maxD !== Infinity) {
+    const bx = Math.max(c.x0 - px, 0, px - c.x1), bz = Math.max(c.z0 - pz, 0, pz - c.z1);
+    if (bx > maxD || bz > maxD) return { d: Math.max(bx, bz), t: 0 };
+  }
+  let best2 = Infinity, bestT = 0;
+  for (const s of c.segs) {
+    let t = ((px - s.ax) * s.dx + (pz - s.az) * s.dz) * s.il2;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const qx = s.ax + s.dx * t - px, qz = s.az + s.dz * t - pz, d2 = qx * qx + qz * qz;
+    if (d2 < best2) { best2 = d2; bestT = (s.acc + s.len * t) / c.total; }
+  }
+  return { d: Math.sqrt(best2), t: bestT };
 }
 
 export function samplePolyline(pts, t) {

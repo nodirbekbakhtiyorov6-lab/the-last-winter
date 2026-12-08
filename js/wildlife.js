@@ -5,8 +5,8 @@
 // and then drop down to hop about on the snow. Every animal leaves tracks in
 // the deformable snow, and fresh animals arrive with a trail behind them.
 import * as THREE from 'three';
-import { terrainHeight, lakeDist, LAYOUT, lakeDistWorld, worldIceAt, WORLD } from './terrain.js?v=1796686236';
-import { clamp, lerp, damp, angleDiff, smoothstep } from './util.js?v=1796686236';
+import { terrainHeight, lakeDist, LAYOUT, lakeDistWorld, worldIceAt, WORLD } from './terrain.js?v=1796725225';
+import { clamp, lerp, damp, angleDiff, smoothstep } from './util.js?v=1796725225';
 
 const SPH = new THREE.SphereGeometry(1, 10, 7);
 const CONE = new THREE.ConeGeometry(1, 1, 10, 1);
@@ -524,7 +524,10 @@ export class Wildlife {
     for (const a of [...this.hares, ...this.foxes]) {
       const d = Math.hypot(a.pos.x - player.x, a.pos.z - player.z);
       if (d > 150) { const s = this.spot(player, 60, 100); if (s) a.spawn(s[0], s[1], true); continue; }
-      a.root.visible = d < (this.low ? 70 : 130);
+      // small beasts are a few pixels past ~90 m: stop drawing them, and only the close ones cast shadows
+      a.root.visible = d < (this.low ? 60 : 90);
+      const sh = d < 28;
+      if (a.root.userData.sh !== sh) { a.root.userData.sh = sh; a.root.traverse((o) => { if (o.isMesh) { if (o.userData.cs === undefined) o.userData.cs = o.castShadow; o.castShadow = sh && o.userData.cs; } }); }
       if (d < 130 && active) a.update(dt, time, player);
     }
     // the flock's centre drifts slowly, keeping the birds over the forest near you

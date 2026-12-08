@@ -2,13 +2,13 @@
 // stumps, broken branches and soft snow mounds. Everything is instanced.
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from '../lib/BufferGeometryUtils.js';
-import { mulberry32, vnoise, clamp, smoothstep, distToPolyline } from './util.js?v=1796686236';
-import { terrainHeight, terrainNormal, clearingMask, meadowMask, lakeDist, keepClear, LAYOUT, PATH } from './terrain.js?v=1796686236';
-import { addWind } from './shaders.js?v=1796686236';
+import { mulberry32, vnoise, clamp, smoothstep, distToPolyline } from './util.js?v=1796725225';
+import { terrainHeight, terrainNormal, clearingMask, meadowMask, lakeDist, keepClear, LAYOUT, PATH } from './terrain.js?v=1796725225';
+import { addWind } from './shaders.js?v=1796725225';
 
 const BUILDINGS = () => [LAYOUT.cabin, LAYOUT.house2, LAYOUT.shed];
 function freeSpot(x, z, pathClear = 1.6, bClear = 6.5) {
-  if (distToPolyline(x, z, PATH).d < pathClear) return false;
+  if (distToPolyline(x, z, PATH, pathClear + 1).d < pathClear) return false;
   if (keepClear(x, z, Math.min(1.5, bClear * 0.2))) return false;
   for (const b of BUILDINGS()) if (Math.hypot(x - b.x, z - b.z) < bClear) return false;
   if (Math.hypot(x - LAYOUT.start.x, z - LAYOUT.start.z) < 2.5) return false;
@@ -18,9 +18,9 @@ function freeSpot(x, z, pathClear = 1.6, bClear = 6.5) {
 // Boulders: a finely subdivided sphere pushed into a weathered, stratified
 // stone (big lumps, flat fracture planes, small pits), smooth shaded, with
 // lichen, wet dark crevices and a soft cap of snow that follows the top.
-export function rockGeometry(seed) {
+export function rockGeometry(seed, detail = 2) {
   const rng = mulberry32(seed);
-  const g0 = new THREE.IcosahedronGeometry(1, 4);
+  const g0 = new THREE.IcosahedronGeometry(1, detail);
   g0.deleteAttribute('uv'); g0.deleteAttribute('normal');
   const g = mergeVertices(g0);
   const pos = g.attributes.position;
@@ -97,6 +97,22 @@ export function buildProps(T, physics, quality) {
   };
 
   // ---------------------------------------------------------- rocks
+  // static bits merged per material and per square patch of the ground
+  const chunkMerge = (parts, cell, shadow) => {
+    const by = new Map();
+    for (const [geo, mat] of parts) {
+      geo.computeBoundingBox(); const c = geo.boundingBox.getCenter(new THREE.Vector3());
+      const key = Math.floor(c.x / cell) + ',' + Math.floor(c.z / cell);
+      let e = by.get(key); if (!e) by.set(key, (e = new Map()));
+      if (!e.has(mat)) e.set(mat, []);
+      e.get(mat).push(geo);
+    }
+    for (const e of by.values()) for (const [mat, geos] of e) {
+      const m = new THREE.Mesh(mergeGeometries(geos), mat);
+      m.castShadow = shadow; m.receiveShadow = true; m.matrixAutoUpdate = false;
+      group.add(m);
+    }
+  };
   {
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
     const protos = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => rockGeometry(300 + i * 13));
@@ -116,20 +132,17 @@ export function buildProps(T, physics, quality) {
     // hand-placed foreground boulders
     const hand = [[-4.5, 12.5, 1.1], [4.6, 15.5, 0.7], [-8, 18, 1.5], [6.8, 6.5, 0.9], [-3.5, -4, 0.6], [9, -21, 1.0], [-1.5, -28.5, 0.7]];
     for (const [x, z, sc] of hand) { lists[Math.abs(Math.round(x * 7)) % 6].push([x, z, sc, x]); physics.addCircle(x, z, sc * 0.85); }
+    // baked into one mesh per 80 m patch: a few draws, and the shadow pass only draws the patches near you
+    const parts = [];
     protos.forEach((g, i) => {
-      const L = lists[i];
-      if (!L.length) return;
-      const im = new THREE.InstancedMesh(g, mat, L.length);
-      L.forEach(([x, z, sc, r], k) => {
+      for (const [x, z, sc, r] of lists[i]) {
         q.setFromAxisAngle(up, r);
         p.set(x, terrainHeight(x, z) - sc * 0.22, z);
         s.set(sc, sc, sc);
-        im.setMatrixAt(k, m4.compose(p, q, s));
-      });
-      im.castShadow = quality.shadows; im.receiveShadow = true;
-      im.computeBoundingSphere();
-      group.add(im);
+        parts.push([g.clone().applyMatrix4(m4.compose(p, q, s)), mat]);
+      }
     });
+    chunkMerge(parts, 120, quality.shadows);
   }
 
   // ---------------------------------------------------------- snow mounds (uneven terrain)
@@ -321,11 +334,9 @@ export function buildProps(T, physics, quality) {
       if (!byMat.has(o.material)) byMat.set(o.material, []);
       byMat.get(o.material).push(g);
     });
-    for (const [mat, geos] of byMat) {
-      const m = new THREE.Mesh(mergeGeometries(geos), mat);
-      m.castShadow = quality.shadows; m.receiveShadow = true;
-      group.add(m);
-    }
+    const parts = [];
+    for (const [mat, geos] of byMat) for (const g of geos) parts.push([g, mat]);
+    chunkMerge(parts, 120, quality.shadows);
   }
 
   // ---------------------------------------------------------- scattered twigs / broken branches on the snow

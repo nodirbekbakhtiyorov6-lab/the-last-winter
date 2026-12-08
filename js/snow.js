@@ -8,9 +8,9 @@
 // of displaced snow around every print. The coarse terrain is cut away
 // beneath it.
 import * as THREE from 'three';
-import { LAYOUT, PATH } from './terrain.js?v=1796686236';
-import { mulberry32 } from './util.js?v=1796686236';
-import { addSnowSparkle } from './shaders.js?v=1796686236';
+import { LAYOUT, PATH } from './terrain.js?v=1796725225';
+import { mulberry32 } from './util.js?v=1796725225';
+import { addSnowSparkle } from './shaders.js?v=1796725225';
 
 const DEPTH = 0.27; // metres of fresh powder a boot sinks through
 
@@ -93,7 +93,7 @@ export class DeepSnow {
     this.needClear = true;
 
     // ---- the dense deforming surface
-    const SIZE = low ? 18 : 30, SEG = low ? 120 : 216;
+    const SIZE = low ? 18 : 30, SEG = low ? 110 : 160;
     this.size = SIZE; this.step = SIZE / SEG;
     const g = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG);
     g.rotateX(-Math.PI / 2);

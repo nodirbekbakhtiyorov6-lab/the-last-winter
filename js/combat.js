@@ -6,8 +6,8 @@
 // tries to get round you. The staff knocks a wolf back; two good blows and it
 // runs. Space springs aside, and while you are springing nothing can touch you.
 import * as THREE from 'three';
-import { terrainHeight, lakeDist, LAYOUT } from './terrain.js?v=1796773551';
-import { clamp, damp, angleDiff, lerp } from './util.js?v=1796773551';
+import { terrainHeight, lakeDist, LAYOUT } from './terrain.js?v=1796937818';
+import { clamp, damp, angleDiff, lerp } from './util.js?v=1796937818';
 
 const TAU = Math.PI * 2;
 const SPHERE = new THREE.SphereGeometry(1, 10, 8);
@@ -25,7 +25,7 @@ export const TUNE = {
   dodge: 0.34, dodgeSpeed: 7.5, dodgeCD: 0.75,
 };
 
-class Wolf {
+export class Wolf {
   constructor(C, i) {
     this.C = C; this.i = i;
     const M = C.M;
@@ -185,7 +185,7 @@ class Wolf {
     if (this.mode !== 'windup') this.glare = damp(this.glare, 0, 4, dt);
     // keep off the open lake and out of the trees
     if (lakeDist(this.pos.x, this.pos.z) < 1.03) { this.pos.x -= Math.sin(this.heading) * this.speed * dt * 1.5; this.pos.z -= Math.cos(this.heading) * this.speed * dt * 1.5; }
-    C.physics.resolve(this.pos, 0.35, 0.8);
+    C.physics.resolve(this.pos, 0.35, 0.8, 0);
     // don't stand inside him
     if (dist < 0.8 && this.mode !== 'lunge') { this.pos.x -= dx / dist * (0.8 - dist); this.pos.z -= dz / dist * (0.8 - dist); }
     this.pos.y = terrainHeight(this.pos.x, this.pos.z);
@@ -316,7 +316,9 @@ export class Combat {
   control(dt, input, playing, grounded, heading, move) {
     const out = { speedMul: 1, noRun: false, noJump: this.active, lanternUp: false, swing: -1, dodge: -1, dodgeVel: null };
     this.dodgeCD -= dt; this.invuln -= dt; this.sinceHit += dt;
-    if (!this.active) {
+    // armed: wolves are shadowing you, so the lantern and the staff are in your hands (the
+    // fight itself has not begun: Space still jumps)
+    if (!this.active && !this.armed) {
       this.oil = Math.min(1, this.oil + dt * TUNE.oilFill); this.lanternUp = false;
       this.hp = Math.min(1, this.hp + dt * 0.1);
       return out;
@@ -337,7 +339,7 @@ export class Combat {
       if (this.swingT >= 1) this.swingT = -1;
     }
     // spring aside
-    if (playing && input.pressed('Space') && grounded && this.dodgeCD <= 0 && this.swingT < 0) {
+    if (playing && this.active && input.pressed('Space') && grounded && this.dodgeCD <= 0 && this.swingT < 0) {
       let dx = move.x, dz = move.z;
       if (Math.hypot(dx, dz) < 0.2) { dx = -Math.sin(heading); dz = -Math.cos(heading); }
       const l = Math.hypot(dx, dz); this.dodgeDir.set(dx / l, dz / l);

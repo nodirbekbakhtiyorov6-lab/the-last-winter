@@ -1,9 +1,10 @@
 // Lightweight collision world: trunk circles (spatial hash), oriented boxes
 // for buildings / furniture, walkable platforms (porch, steps, floors)
 // and a sphere-march camera probe.
-import { terrainHeight } from './terrain.js?v=1796773551';
+import { terrainHeight } from './terrain.js?v=1796937818';
 
 const NONE = [];
+const LQ = { t: 0, d: 0, y: 0, top: 0, nx: 0, nz: 0 };
 export class Physics {
   constructor() {
     this.cell = 6;
@@ -15,6 +16,10 @@ export class Physics {
     this.bgrid = new Map();
     this.pgrid = new Map();
     this.dyn = []; // boxes that move (the reindeer and its sled)
+    // fallen trunks: capsules along their axis. A low trunk is stepped over (its rounded
+    // top is walkable ground); a higher one blocks and can be climbed over
+    this.lgrid = new Map();
+    this.hitLog = null; // the trunk the last resolve() pushed against, for climbing over it
   }
   addDynamicBox(x, z, hx, hz, rot, y0 = -100, y1 = 100) {
     const b = { x, z, hx, hz, c: Math.cos(rot), s: Math.sin(rot), y0, y1, enabled: true };
@@ -54,6 +59,24 @@ export class Physics {
     this.file(this.bgrid, b);
     return b;
   }
+  // a fallen trunk from (ax, ay, az) to (bx, by, bz): axis end centres (world y of the
+  // axis) and the trunk's radius, snow included
+  addLog(ax, ay, az, bx, by, bz, r) {
+    const dx = bx - ax, dz = bz - az, len2 = dx * dx + dz * dz || 1e-6, len = Math.sqrt(len2);
+    const L = { ax, ay, az, bx, by, bz, r, dx, dz, len2, x: (ax + bx) / 2, z: (az + bz) / 2, hx: len / 2 + r, hz: r };
+    this.file(this.lgrid, L);
+    return L;
+  }
+  logsNear(x, z) { return this.lgrid.get(this.key(Math.floor(x / this.bcell), Math.floor(z / this.bcell))) || NONE; }
+  // where a point is relative to a trunk: t along the axis (0..1), d off it in XZ, the
+  // axis height there, and the unit normal pointing from the axis to the point
+  logAt(L, x, z, out = LQ) {
+    const t = Math.max(0, Math.min(1, ((x - L.ax) * L.dx + (z - L.az) * L.dz) / L.len2));
+    const cx = L.ax + L.dx * t, cz = L.az + L.dz * t, ex = x - cx, ez = z - cz, d = Math.hypot(ex, ez);
+    out.t = t; out.d = d; out.y = L.ay + (L.by - L.ay) * t; out.top = out.y + L.r;
+    out.nx = d > 1e-5 ? ex / d : -L.dz / Math.sqrt(L.len2); out.nz = d > 1e-5 ? ez / d : L.dx / Math.sqrt(L.len2);
+    return out;
+  }
   addPlatform(x, z, hx, hz, rot, top) {
     const p = { x, z, hx, hz, c: Math.cos(rot), s: Math.sin(rot), top };
     this.platforms.push(p);
@@ -78,12 +101,27 @@ export class Physics {
       const [lx, lz] = this.toLocal(p, x, z);
       if (Math.abs(lx) <= p.hx && Math.abs(lz) <= p.hz && p.top <= y + 0.62 && p.top > h) h = p.top;
     }
+    for (const L of this.logsNear(x, z)) {
+      const q = this.logAt(L, x, z);
+      if (q.d >= L.r) continue;
+      const s = q.y + Math.sqrt(L.r * L.r - q.d * q.d); // the rounded top of the trunk
+      if (s <= y + 0.62 && s > h) h = s;
+    }
     return h;
   }
 
-  // push a vertical capsule (circle in XZ) out of everything
-  resolve(pos, radius, height = 1.8) {
+  // push a vertical capsule (circle in XZ) out of everything. step: how high a trunk
+  // this body steps over (0: every trunk blocks, as for the sled)
+  resolve(pos, radius, height = 1.8, step = 0.5) {
+    this.hitLog = null;
     for (let iter = 0; iter < 2; iter++) {
+      for (const L of this.logsNear(pos.x, pos.z)) {
+        const q = this.logAt(L, pos.x, pos.z);
+        const min = L.r + radius;
+        if (q.d >= min || q.top - pos.y <= step || pos.y >= q.top - 0.02 || pos.y + height < q.y - L.r) continue;
+        pos.x += q.nx * (min - q.d); pos.z += q.nz * (min - q.d);
+        this.hitLog = { L, top: q.top, nx: q.nx, nz: q.nz, t: q.t };
+      }
       for (const c of this.circlesNear(pos.x, pos.z)) {
         const dx = pos.x - c.x, dz = pos.z - c.z;
         const d = Math.hypot(dx, dz), min = c.r + radius;
@@ -122,6 +160,10 @@ export class Physics {
       if (y < terrainHeight(x, z) + 0.25) return true;
       for (const c of this.circlesNear(x, z)) {
         if (Math.hypot(x - c.x, z - c.z) < c.r + r) return true;
+      }
+      for (const L of this.logsNear(x, z)) {
+        const q = this.logAt(L, x, z);
+        if (q.d < L.r + r && y < q.top + r && y > q.y - L.r - r) return true;
       }
     }
     const near = this.boxesNear(x, z);

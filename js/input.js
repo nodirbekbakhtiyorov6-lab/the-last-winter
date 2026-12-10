@@ -114,6 +114,7 @@ export class Input {
     btn(ui.btnRun, 'Run', true);
     btn(ui.btnPause, 'Escape');
     if (ui.btnView) btn(ui.btnView, 'KeyV');
+    if (ui.btnCrouch) btn(ui.btnCrouch, 'Crouch');
     if (ui.btnStrike) btn(ui.btnStrike, 'Strike');
     if (ui.btnLamp) btn(ui.btnLamp, 'Lamp');
   }

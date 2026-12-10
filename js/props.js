@@ -2,9 +2,9 @@
 // stumps, broken branches and soft snow mounds. Everything is instanced.
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from '../lib/BufferGeometryUtils.js';
-import { mulberry32, vnoise, clamp, smoothstep, distToPolyline } from './util.js?v=1796773551';
-import { terrainHeight, terrainNormal, clearingMask, meadowMask, lakeDist, keepClear, LAYOUT, PATH } from './terrain.js?v=1796773551';
-import { addWind } from './shaders.js?v=1796773551';
+import { mulberry32, vnoise, clamp, smoothstep, distToPolyline } from './util.js?v=1796937818';
+import { terrainHeight, terrainNormal, clearingMask, meadowMask, lakeDist, keepClear, LAYOUT, PATH } from './terrain.js?v=1796937818';
+import { addWind } from './shaders.js?v=1796937818';
 
 const BUILDINGS = () => [LAYOUT.cabin, LAYOUT.house2, LAYOUT.shed];
 function freeSpot(x, z, pathClear = 1.6, bClear = 6.5) {
@@ -263,9 +263,10 @@ export function buildProps(T, physics, quality) {
       // trunk along local +x (base at -x)
       const trunk = add(barkTube(r * 0.55, r, len, 14, i), bark, 0, 0, 0, 0, 0, -Math.PI / 2 + tilt, tree);
       void trunk;
+      let plateR = 0;
       if (rng() < 0.55) {
         // torn-up root plate standing on edge, earth and snow clinging to it
-        const R = r * (3 + rng() * 1.5);
+        const R = plateR = r * (3 + rng() * 1.5);
         const plate = add(new THREE.CylinderGeometry(R, R * 0.85, 0.4, 16, 1), earth, -len / 2 - 0.15, R * 0.35, 0, 0, 0, Math.PI / 2, tree);
         plate.scale.set(1, 1, 0.8);
         add(new THREE.SphereGeometry(R * 0.5, 12, 6), snow, -len / 2 - 0.12, R * 1.0, 0, 0, 0, 0, tree).scale.set(0.5, 0.25, 1.4);
@@ -293,7 +294,9 @@ export function buildProps(T, physics, quality) {
       // snow ridge along the top of the trunk
       const ridge = add(new THREE.CylinderGeometry(r * 0.5, r * 0.82, len * 0.9, 12), snow, 0, r * 0.62, 0, 0, 0, -Math.PI / 2 + tilt, tree);
       ridge.scale.set(0.42, 1, 1);
-      for (let k = -2; k <= 2; k++) physics.addCircle(x + dx * k * len * 0.2, z + dz * k * len * 0.2, r + 0.2);
+      // collision: the trunk as a capsule (low ones are stepped over, higher ones climbed), the root plate as a wall
+      physics.addLog(x0, y0, z0, x1, y1, z1, r * 0.85 + 0.06);
+      if (plateR) physics.addBox(x0 - dx * 0.15, z0 - dz * 0.15, 0.25, plateR * 0.8, rot, y0 - plateR, y0 + plateR * 1.35);
     }
     // ---- stumps: flared roots, either a weathered saw cut or a jagged break
     for (let i = 0, made = 0; made < quality.stumps && i < 1500; i++) {

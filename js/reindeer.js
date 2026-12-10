@@ -8,8 +8,8 @@
 // and hoof prints in the deep snow.
 import * as THREE from 'three';
 import { mergeGeometries } from '../lib/BufferGeometryUtils.js';
-import { terrainHeight, LAYOUT, openWaterAt, roadDist, WORLD } from './terrain.js?v=1796773551';
-import { clamp, lerp, damp, smoothstep, angleDiff, mulberry32 } from './util.js?v=1796773551';
+import { terrainHeight, LAYOUT, openWaterAt, roadDist, WORLD } from './terrain.js?v=1796937818';
+import { clamp, lerp, damp, smoothstep, angleDiff, mulberry32 } from './util.js?v=1796937818';
 
 // ---------------------------------------------------------------- skin builder
 class Skin {
@@ -544,12 +544,12 @@ export class Reindeer {
     // collide with the world (but not with ourselves), refuse black water and the edge of the land
     this.colBody.enabled = this.colSled.enabled = false;
     const p3 = new THREE.Vector3(want.x, terrainHeight(want.x, want.y), want.y);
-    this.physics.resolve(p3, 0.55);
+    this.physics.resolve(p3, 0.55, 1.8, 0);
     // the sled must fit too: test its middle where it will be
     const sm = new THREE.Vector3((this.sf.x + this.sr.x) / 2 + (p3.x - x0), 0, (this.sf.y + this.sr.y) / 2 + (p3.z - z0));
     sm.y = terrainHeight(sm.x, sm.z);
     const smx = sm.x, smz = sm.z;
-    this.physics.resolve(sm, 0.5);
+    this.physics.resolve(sm, 0.5, 1.8, 0);
     p3.x += (sm.x - smx) * 0.6; p3.z += (sm.z - smz) * 0.6;
     this.colBody.enabled = this.colSled.enabled = true;
     if (openWaterAt(p3.x, p3.z, -2) || p3.x < WORLD.x0 + 32 || p3.x > WORLD.x1 - 32 || p3.z < WORLD.z0 + 32 || p3.z > WORLD.z1 - 32) { p3.x = x0; p3.z = z0; }
@@ -626,7 +626,7 @@ export class Reindeer {
     // collide like the player does (without bumping into its own boxes)
     this.colBody.enabled = this.colSled.enabled = false;
     const p3 = new THREE.Vector3(this.pos.x, terrainHeight(this.pos.x, this.pos.y), this.pos.y);
-    if (!this.scripted) this.physics.resolve(p3, 0.45);
+    if (!this.scripted) this.physics.resolve(p3, 0.45, 1.8, 0);
     const pp = new THREE.Vector2(player.x - p3.x, player.z - p3.z);
     if (pp.length() < 0.85) p3.x -= pp.x * (0.85 - pp.length()), p3.z -= pp.y * (0.85 - pp.length());
     this.colBody.enabled = this.colSled.enabled = true;

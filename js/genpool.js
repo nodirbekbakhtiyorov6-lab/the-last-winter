@@ -7,7 +7,7 @@ export class GenPool {
     this.workers = []; this.dead = false;
     try {
       for (let i = 0; i < n; i++) {
-        const w = new Worker(new URL('./worldgen.js?v=1796773551', import.meta.url), { type: 'module' });
+        const w = new Worker(new URL('./worldgen.js?v=1796937818', import.meta.url), { type: 'module' });
         w.job = null;
         w.onmessage = (e) => this.onMsg(w, e.data);
         w.onerror = (e) => { console.warn('world-gen worker failed, generating on the main thread', e.message || e); this.kill(); };

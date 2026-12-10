@@ -3,10 +3,10 @@
 // foreground and an endless ring of distant silhouettes.
 import * as THREE from 'three';
 import { mergeGeometries } from '../lib/BufferGeometryUtils.js';
-import { mulberry32, lerp, smoothstep, fbm, vnoise, clamp, distToPolyline } from './util.js?v=1796773551';
-import { terrainHeight, clearingMask, meadowMask, keepClear, LAYOUT, PATH, WORLD, HOME_R, forestDensity, wildsMask, mountainMask } from './terrain.js?v=1796773551';
-import { addWind, addLodFade, createClumpMaterial } from './shaders.js?v=1796773551';
-import { sectorTrees, SECT, TREE_STRIDE } from './gen.js?v=1796773551';
+import { mulberry32, lerp, smoothstep, fbm, vnoise, clamp, distToPolyline } from './util.js?v=1796937818';
+import { terrainHeight, clearingMask, meadowMask, keepClear, LAYOUT, PATH, WORLD, HOME_R, forestDensity, wildsMask, mountainMask } from './terrain.js?v=1796937818';
+import { addWind, addLodFade, createClumpMaterial } from './shaders.js?v=1796937818';
+import { sectorTrees, SECT, TREE_STRIDE } from './gen.js?v=1796937818';
 
 const C = (h) => new THREE.Color(h);
 const COL = {

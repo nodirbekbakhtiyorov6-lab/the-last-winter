@@ -3,9 +3,9 @@
 // longest night. Its people stand in their doorways and say nothing; their
 // heads turn, slowly, to follow whoever walks through.
 import * as THREE from 'three';
-import { terrainHeight, LAYOUT } from './terrain.js?v=1796773551';
-import { buildHouse, bakeStatic, createMaterials } from './cabin.js?v=1796773551';
-import { mulberry32, damp, angleDiff, clamp } from './util.js?v=1796773551';
+import { terrainHeight, LAYOUT } from './terrain.js?v=1796937818';
+import { buildHouse, bakeStatic, createMaterials } from './cabin.js?v=1796937818';
+import { mulberry32, damp, angleDiff, clamp } from './util.js?v=1796937818';
 
 const HC = LAYOUT.hollow;
 // a point on a ring round the square: angle 0 points back down the road (+z)

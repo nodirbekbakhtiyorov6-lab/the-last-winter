@@ -6,14 +6,14 @@
 // around you.
 import * as THREE from 'three';
 import { mergeGeometries } from '../lib/BufferGeometryUtils.js';
-import { mulberry32, vnoise, clamp, lerp, smoothstep } from './util.js?v=1796773551';
+import { mulberry32, vnoise, clamp, lerp, smoothstep } from './util.js?v=1796937818';
 import {
   terrainHeight, terrainNormal, keepClear, roadDist, riverAt, riverLevel, lakeDistWorld, lakeShorePoint, forestDensity,
   plainsMask, mountainMask, wildsMask, ruinsMask, regionAt, REGION_NAMES, PLACES, LAKES, RIVERS, ROADS, WORLD, HOME_R, LAYOUT,
-} from './terrain.js?v=1796773551';
-import { rockGeometry, crossQuad } from './props.js?v=1796773551';
-import { addWind, addLodFade } from './shaders.js?v=1796773551';
-import { NOTES, ENTRIES } from './story.js?v=1796773551';
+} from './terrain.js?v=1796937818';
+import { rockGeometry, crossQuad } from './props.js?v=1796937818';
+import { addWind, addLodFade } from './shaders.js?v=1796937818';
+import { NOTES, ENTRIES } from './story.js?v=1796937818';
 
 // ------------------------------------------------------------------ what is written out there
 Object.assign(NOTES, {
@@ -853,7 +853,7 @@ export function buildWorld(ctx) {
     const parts = [mergeGeometries(bark.map(stripColor)), mergeGeometries(snow.map(stripColor))];
     if (earth.length) parts.push(mergeGeometries(earth.map(stripColor)));
     const g = mergeGeometries(parts, true);
-    g.userData = { len, r };
+    g.userData = { len, r, plate };
     return g;
   };
   const stumpProto = (r, h, seed, cut) => {
@@ -921,7 +921,9 @@ export function buildWorld(ctx) {
       const y0 = terrainHeight(x - dx * len / 2, z - dz * len / 2), y1 = terrainHeight(x + dx * len / 2, z + dz * len / 2);
       if (Math.abs(y1 - y0) > len * 0.35) continue;
       items.push({ t: 'log', v, x, z, rot, tilt: Math.atan2(y1 - y0, len), y: (y0 + y1) / 2 + logGeos[v].userData.r * 0.6 });
-      for (let j = -2; j <= 2; j++) physics.addCircle(x + dx * j * len * 0.2, z + dz * j * len * 0.2, logGeos[v].userData.r + 0.15);
+      const lr = logGeos[v].userData.r, cy = (y0 + y1) / 2 + lr * 0.6;
+      physics.addLog(x - dx * len / 2, cy - (y1 - y0) / 2, z - dz * len / 2, x + dx * len / 2, cy + (y1 - y0) / 2, z + dz * len / 2, lr * 0.85 + 0.06);
+      if (logGeos[v].userData.plate) { const R = lr * 3.4; physics.addBox(x - dx * (len / 2 + 0.15), z - dz * (len / 2 + 0.15), 0.25, R * 0.8, rot, cy - R, cy + R * 1.35); }
     }
     const nStump = Math.round(fd * 6 + wm * 3);
     for (let k = 0; k < nStump; k++) {

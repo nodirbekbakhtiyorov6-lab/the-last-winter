@@ -7,10 +7,10 @@
 // cards. It talks to the game only through the small ctx object main.js
 // passes in, so later chapters can reuse it.
 import * as THREE from 'three';
-import { terrainHeight, LAYOUT, TRAIL, NORTH_ROAD } from './terrain.js?v=1796773551';
-import { Hollow } from './hollow.js?v=1796773551';
-import { Traveler } from './character.js?v=1796773551';
-import { clamp, damp, angleDiff } from './util.js?v=1796773551';
+import { terrainHeight, LAYOUT, TRAIL, NORTH_ROAD } from './terrain.js?v=1796937818';
+import { Hollow } from './hollow.js?v=1796937818';
+import { Traveler } from './character.js?v=1796937818';
+import { clamp, damp, angleDiff } from './util.js?v=1796937818';
 
 const SAVE_KEY = 'thelastwinter.save.v1';
 
@@ -206,16 +206,20 @@ export class Story {
   }
 
   // ---------------------------------------------------------------- save
+  // the story's part of the save (save.js keeps it, with everything else, in version 2;
+  // version 1 is still written alongside so an older copy of the game can read it)
   load() {
+    const v2 = this.ctx.saveGame?.data?.story;
+    if (v2 && v2.flags) return { v: 1, ...v2 };
     try { const s = JSON.parse(localStorage.getItem(SAVE_KEY)); return s && s.v === 1 ? s : null; } catch (e) { return null; }
   }
   save() {
-    try {
-      localStorage.setItem(SAVE_KEY, JSON.stringify({ v: 1, chapter: this.chapter, flags: this.flags, entries: this.entries, objective: this.objective }));
-    } catch (e) { /* private mode: play on without saving */ }
+    const s = { chapter: this.chapter, flags: this.flags, entries: this.entries, objective: this.objective };
+    this.ctx.saveGame?.setStory(s);
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify({ v: 1, ...s })); } catch (e) { /* private mode: play on without saving */ }
   }
   get canContinue() { return !!(this.saved && this.saved.flags && this.saved.flags.rescued); }
-  clearSave() { try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* ignore */ } this.saved = null; }
+  clearSave() { try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* ignore */ } this.ctx.saveGame?.clear(); this.saved = null; }
   restore() {
     const s = this.saved; if (!s) return;
     this.flags = { ...s.flags }; this.entries = [...s.entries]; this.objective = s.objective; this.chapter = s.chapter;

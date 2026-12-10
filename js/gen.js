@@ -1,7 +1,7 @@
 // World generation that does not need the GPU: pure functions of position, shared by the main
 // thread and the world-generation worker (js/worldgen.js), so both grow exactly the same world.
-import { mulberry32, lerp } from './util.js?v=1796773551';
-import { terrainHeight, forestDensity, keepClear, mountainMask, wildsMask, WORLD, LAYOUT } from './terrain.js?v=1796773551';
+import { mulberry32, lerp } from './util.js?v=1796937818';
+import { terrainHeight, forestDensity, keepClear, mountainMask, wildsMask, WORLD, LAYOUT } from './terrain.js?v=1796937818';
 
 export const SECT = 128;          // forest sector size (m)
 export const HOME_FOREST_R = 262; // inside this the border country's own forest stands

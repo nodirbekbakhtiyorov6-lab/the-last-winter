@@ -7,7 +7,7 @@
 // layers (leaning into the wind, shielding the face, shivering, hugging,
 // warming hands at the fire, staggering in gusts).
 import * as THREE from 'three';
-import { clamp, lerp, smoothstep, damp } from './util.js?v=1796773551';
+import { clamp, lerp, smoothstep, damp } from './util.js?v=1796937818';
 
 // ------------------------------------------------------------ skin builder
 // Tubes made of elliptical rings; every ring carries its own bone weights,
@@ -492,8 +492,10 @@ export class Traveler {
     const walkW = this.moveS, runW = this.runS, idleW = 1 - walkW;
     const air = !s.grounded;
 
+    // crouching: knees bent, hips low, back rounded, shorter steps
+    const cr = this.crouchS = damp(this.crouchS || 0, s.crouch || 0, 9, dt);
     // stride lengthens with speed so the feet keep pace with the ground (no skating)
-    const stepLen = lerp(lerp(0.5, 0.74, smoothstep(0.6, 2.6, speed)), 1.2, runW) * (1 - st * 0.35);
+    const stepLen = lerp(lerp(0.5, 0.74, smoothstep(0.6, 2.6, speed)), 1.2, runW) * (1 - st * 0.35) * (1 - cr * 0.3);
     let rate = (speed / stepLen) * Math.PI;
     const shuffle = idleW * clamp(Math.abs(s.turnRate) * 0.6, 0, 1);
     this.turnShuffle = damp(this.turnShuffle, shuffle, 8, dt);
@@ -521,6 +523,7 @@ export class Traveler {
     };
     legPose(this.legs.L, p);
     legPose(this.legs.R, p + Math.PI);
+    if (cr > 0.002) for (const leg of [this.legs.L, this.legs.R]) { leg.thigh.rotation.x -= 0.62 * cr; leg.knee.rotation.x += 1.05 * cr; leg.ankle.rotation.x -= 0.43 * cr; }
     // idle stance: feet slightly apart and turned out
     for (const [side, k] of [['L', 1], ['R', -1]]) {
       this.legs[side].thigh.rotation.z = k * 0.035 * idleW;
@@ -548,11 +551,13 @@ export class Traveler {
     // weight shift: lean into a start, rock back when pulling up
     this.accLean = damp(this.accLean || 0, clamp((s.accel || 0) * 0.04, -0.15, 0.17), 7, dt);
     this.hips.rotation.x += this.accLean * 0.35;
+    this.hips.position.y -= cr * 0.15; this.hips.position.z -= cr * 0.06; this.hips.rotation.x += cr * 0.12;
 
     // ---- spine counter-rotates, leans, breathes
     this.spine.rotation.y = sn * 0.17 * moveW;
     this.spine.rotation.x = 0.04 * walkW + 0.2 * runW + breathe * idleW + this.land * 0.4 + Math.cos(p * 2) * 0.02 * moveW + this.accLean * 0.65;
     this.spine.rotation.z = cs * 0.03 * moveW - this.lean * 0.4;
+    this.spine.rotation.x += cr * 0.32;
 
     // ---- arms: left swings with lag, right carries the staff
     const aL = this.arms.L, aR = this.arms.R;
@@ -779,6 +784,20 @@ export class Traveler {
       this.staff.scale.setScalar(0.001); // lost in the water
     } else this.staff.scale.setScalar(1);
 
+    // ---- climbing over a fallen trunk (s.mantle: 0..1 through the climb)
+    const mt = s.mantle === undefined ? -1 : s.mantle;
+    if (mt >= 0) {
+      const w = Math.sin(Math.PI * clamp(mt, 0, 1));
+      const a = smoothstep(0, 0.4, mt) * (1 - smoothstep(0.55, 0.9, mt)); // leading leg up and over
+      const b = smoothstep(0.35, 0.65, mt) * (1 - smoothstep(0.78, 1, mt)); // the trailing leg follows
+      const lead = this.legs.R, trail = this.legs.L;
+      lead.thigh.rotation.x = lerp(lead.thigh.rotation.x, -1.35, a); lead.knee.rotation.x = lerp(lead.knee.rotation.x, 1.75, a); lead.ankle.rotation.x = lerp(lead.ankle.rotation.x, -0.2, a);
+      trail.thigh.rotation.x = lerp(trail.thigh.rotation.x, -1.0, b); trail.knee.rotation.x = lerp(trail.knee.rotation.x, 1.65, b); trail.thigh.rotation.z = lerp(trail.thigh.rotation.z, 0.35, b);
+      // lean onto the trunk with the free hand on the bark
+      this.spine.rotation.x += w * 0.5; this.hips.rotation.x += w * 0.12; this.hips.position.y -= w * 0.1;
+      aL.shoulder.rotation.x = lerp(aL.shoulder.rotation.x, -1.15, w); aL.shoulder.rotation.z = lerp(aL.shoulder.rotation.z, 0.25, w); aL.elbow.rotation.x = lerp(aL.elbow.rotation.x, -0.25, w);
+      this.neck.rotation.x -= w * 0.25;
+    }
     // airborne pose
     if (air) {
       for (const leg of [this.legs.L, this.legs.R]) {

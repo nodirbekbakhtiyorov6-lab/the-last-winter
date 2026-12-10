@@ -1,35 +1,38 @@
 // THE LAST WINTER — boot, renderer, game loop, player controller, camera.
 import * as THREE from 'three';
-import { G, SUN_DIR, patchFogChunks, createSkyMaterial, createPostMaterial } from './shaders.js?v=1796773551';
-import { createTextures } from './textures.js?v=1796773551';
-import { buildTerrain, terrainHeight, iceAt, openWaterAt, lakeDist, LAYOUT, PATH, WORLD, regionAt, REGION_NAMES, plainsMask } from './terrain.js?v=1796773551';
-import { Lake } from './lake.js?v=1796773551';
-import { buildForest } from './trees.js?v=1796773551';
-import { GenPool } from './genpool.js?v=1796773551';
-import { buildProps } from './props.js?v=1796773551';
-import { buildSettlement } from './cabin.js?v=1796773551';
-import { Physics } from './physics.js?v=1796773551';
-import { Traveler } from './character.js?v=1796773551';
-import { Cloak } from './cloth.js?v=1796773551';
-import { DeepSnow } from './snow.js?v=1796773551';
-import { Reindeer } from './reindeer.js?v=1796773551';
-import { Wildlife } from './wildlife.js?v=1796773551';
-import { Story, NOTES } from './story.js?v=1796773551';
-import { CartoMap } from './map.js?v=1796773551';
-import { CartoMap as WorldMap, SHEET as WSHEET } from './map.js?v=1796773551&sheet=world';
-import { Combat } from './combat.js?v=1796773551';
-import { Atmosphere } from './effects.js?v=1796773551';
-import { buildWorld } from './world.js?v=1796773551';
-import { Soundscape } from './audio.js?v=1796773551';
-import { Input } from './input.js?v=1796773551';
-import { clamp, damp, angleDiff, lerp, smoothstep } from './util.js?v=1796773551';
+import { G, SUN_DIR, patchFogChunks, createSkyMaterial, createPostMaterial } from './shaders.js?v=1796937818';
+import { createTextures } from './textures.js?v=1796937818';
+import { buildTerrain, terrainHeight, iceAt, openWaterAt, lakeDist, LAYOUT, PATH, WORLD, regionAt, REGION_NAMES, plainsMask } from './terrain.js?v=1796937818';
+import { Lake } from './lake.js?v=1796937818';
+import { buildForest } from './trees.js?v=1796937818';
+import { GenPool } from './genpool.js?v=1796937818';
+import { buildProps } from './props.js?v=1796937818';
+import { buildSettlement } from './cabin.js?v=1796937818';
+import { Physics } from './physics.js?v=1796937818';
+import { Traveler } from './character.js?v=1796937818';
+import { Cloak } from './cloth.js?v=1796937818';
+import { DeepSnow } from './snow.js?v=1796937818';
+import { Reindeer } from './reindeer.js?v=1796937818';
+import { Wildlife } from './wildlife.js?v=1796937818';
+import { Story, NOTES } from './story.js?v=1796937818';
+import { CartoMap } from './map.js?v=1796937818';
+import { CartoMap as WorldMap, SHEET as WSHEET } from './map.js?v=1796937818&sheet=world';
+import { Combat } from './combat.js?v=1796937818';
+import { Pack } from './pack.js?v=1796937818';
+import { SaveGame } from './save.js?v=1796937818';
+import { Quests } from './quests.js?v=1796937818';
+import { Atmosphere } from './effects.js?v=1796937818';
+import { buildWorld } from './world.js?v=1796937818';
+import { Soundscape } from './audio.js?v=1796937818';
+import { Input } from './input.js?v=1796937818';
+import { clamp, damp, angleDiff, lerp, smoothstep } from './util.js?v=1796937818';
 
 
 const $ = (id) => document.getElementById(id);
 const ui = {
   title: $('title'), begin: $('begin'), loading: $('loading'), prompt: $('prompt'), toast: $('toast'),
   pause: $('pause'), note: $('note'), hint: $('hint'), touch: $('touch'), touchLayer: $('touchLayer'),
-  stick: $('stick'), knob: $('knob'), btnJump: $('btnJump'), btnUse: $('btnUse'), btnRun: $('btnRun'), btnPause: $('btnPause'), btnView: $('btnView'),
+  stick: $('stick'), knob: $('knob'), btnJump: $('btnJump'), btnUse: $('btnUse'), btnRun: $('btnRun'), btnPause: $('btnPause'), btnView: $('btnView'), btnCrouch: $('btnCrouch'),
   resume: $('resume'), musicBtn: $('musicBtn'), pixelBtn: $('pixelBtn'), fps: $('fps'),
   bars: $('bars'), caption: $('caption'), skip: $('skip'), clock: $('clock'), pauseTime: $('pauseTime'),
 };
@@ -156,8 +159,18 @@ const BODY = { cold: 0.3, snow: 0.35, snowRate: 0, breathT: 1, chatterT: 4, gust
 const audio = new Soundscape();
 const wildlife = new Wildlife(scene, physics, deep, audio, { low: tier !== 'high' });
 const combat = new Combat({ scene, physics, deep, audio, atmo, camera });
-const story = new Story({ scene, T, deep, settlement, physics, audio, camera, combat, toast: (t, d) => showToast(t, d), openNote: (id) => openNote(id), openMap: () => openMap(), get player() { return P.pos; },
+const saveGame = new SaveGame();
+const story = new Story({ saveGame, scene, T, deep, settlement, physics, audio, camera, combat, toast: (t, d) => showToast(t, d), openNote: (id) => openNote(id), openMap: () => openMap(), get player() { return P.pos; },
   time: () => time, tut: (h) => setTut(h), warm: () => { warmth = 1; BODY.cold = Math.max(0, BODY.cold - 0.25); }, setTalking: (on, at) => setTalking(on, at) });
+// what the creatures can sense of you: how much noise you make, and the trail of your scent
+const SENSE = { noise: 0, crouch: 0, lantern: 0, trail: [], lastX: 1e9, lastZ: 1e9, pos: null };
+// the frost wolves of the north, living in the world (see pack.js)
+const pack = new Pack({
+  combat, physics, audio, atmo, sense: SENSE, player: null,
+  story: () => story, clock: () => CLOCK, weather: () => weather, time: () => time,
+  heading: () => P.heading, driving: () => DRIVE.on, busy: () => state !== 'play' || story.talk || DRIVE.on,
+  nearFire: () => settlement.fireDist(P.pos) < 9, combatHp: () => combat.hp, toast: (t, d) => showToast(t, d),
+});
 const cmap = new CartoMap();
 const cmapW = new WorldMap();
 // the border-country sheet while you are on it, the Crown's map of Eirn beyond
@@ -169,7 +182,13 @@ const world = buildWorld({ T, physics, settlement, atmo, quality: Q, lake, scene
   discovered: (p) => { showToast(`Discovered: ${p.name}`, 4.5); audio.pencil?.(); },
   regionChanged: (r, name) => { if (state === 'play') showToast(name, 3.2); } });
 scene.add(world.group);
-story.extraJournal = () => world.placesHTML();
+// quests of the world (quests.js): a stage reached writes in the journal like a story entry
+const quests = new Quests({
+  saveGame,
+  journal: () => { audio.pencil?.(); const tag = document.getElementById('jtag'); if (tag) { tag.classList.remove('on'); void tag.offsetWidth; tag.classList.add('on'); setTimeout(() => tag.classList.remove('on'), 3200); } },
+});
+pack.ctx.emit = (e, d) => quests.emit(e, d);
+story.extraJournal = () => quests.journalHTML() + world.placesHTML();
 { const c0 = deep.clear.bind(deep); deep.clear = () => { c0(); wildlife.placed && wildlife.relayTracks(); story.restamp(); }; }
 // the trail map follows the player: re-lay the story's old tracks when it moves
 { const r0 = deep.recenter.bind(deep); deep.recenter = (p) => { r0(p); story.restamp(); }; }
@@ -216,6 +235,8 @@ const P = {
   vel: new THREE.Vector3(),
   vy: 0, grounded: true, heading: Math.PI, turnRate: 0, landVy: 0,
 };
+pack.ctx.player = P.pos;
+
 P.pos.y = physics.groundHeight(P.pos.x, P.pos.z);
 const CAM = { fp: false, fpPos: new THREE.Vector3(), yaw: 0.1, pitch: 0.06, dist: 5.4, curFrac: 1, sideFrac: 1, groundLift: 0, pos: new THREE.Vector3(), pivot: new THREE.Vector3(), shoulder: 1.05 };
 CAM.pivot.copy(P.pos).add(new THREE.Vector3(0, 1.5, 0));
@@ -615,16 +636,24 @@ combat.onBite = (w, hp) => {
 };
 combat.onStrike = () => { CAM.shake = Math.max(CAM.shake, 0.25); };
 combat.onDodged = () => { audio.footstep('snow', 0.8); };
-combat.onDown = () => startDown();
+combat.onDown = () => startDown(pack.engaged);
 const DOWN = { t: 0, moved: false };
-function startDown() {
+function startDown(byPack = false) {
   if (state !== 'play') return;
-  state = 'down'; DOWN.t = 0; DOWN.moved = false;
+  state = 'down'; DOWN.t = 0; DOWN.moved = false; DOWN.pack = byPack;
   input.enabled = false; ui.prompt.classList.remove('on'); setTut('');
   BODY.stagger += 1.2;
 }
 function updateDown(dt) {
   DOWN.t += dt;
+  if (DOWN.t > 1.9 && !DOWN.moved && DOWN.pack) {
+    // the pack: they had you, and they let you be
+    DOWN.moved = true; pack.onPlayerDown(); combat.hp = 0.45; BODY.cold = Math.min(1, BODY.cold + 0.2);
+  }
+  if (DOWN.pack) {
+    if (DOWN.t > 4.4) { state = 'play'; input.enabled = true; DOWN.pack = false; showToast('Snow against your cheek. Their prints all round you, close enough to touch. They could have finished it. They didn\'t.', 7); }
+    return;
+  }
   if (DOWN.t > 1.9 && !DOWN.moved) {
     DOWN.moved = true;
     story.onDowned();
@@ -712,9 +741,31 @@ function continueGame() {
   morningInCabin();
   CLOCK.h = 8.2;
   endFaint();
+  // version 2 remembers where you were: out in the world you carry on from there
+  // (near the cabin, and for a version 1 save, you wake in the cabin as before)
+  const sp = saveGame.data.player, cab = LAYOUT.cabin;
+  if (sp && !sp.indoor && Math.hypot(sp.x - cab.x, sp.z - cab.z) > 25) {
+    P.pos.set(sp.x, physics.groundHeight(sp.x, sp.z, sp.y + 0.5), sp.z); P.vel.set(0, 0, 0);
+    P.heading = sp.h || 0; CAM.yaw = P.heading + Math.PI; CAM.pitch = 0.06;
+    CLOCK.h = saveGame.data.clock?.h ?? 8.2;
+  }
+  pack.restore(saveGame.data.pack);
   input.requestLock();
   story.card('Chapter I', 'The Last Traveler');
 }
+// ------------------------------------------------------------------ checkpoints
+// every so often, at a safe moment, the save notes where you are (save.js)
+const CHECK = { t: 20 };
+function safeToSave() {
+  return state === 'play' && !DRIVE.on && MANTLE.t < 0 && P.grounded && !combat.active && !combat.armed && !iceAt(P.pos.x, P.pos.z) && !!story.flags.rescued && !story.night && !story.talk;
+}
+function checkpoint() {
+  saveGame.checkpoint({
+    player: { x: +P.pos.x.toFixed(2), y: +P.pos.y.toFixed(2), z: +P.pos.z.toFixed(2), h: +P.heading.toFixed(3), indoor: isIndoor(P.pos) },
+    clock: { h: +CLOCK.h.toFixed(3) }, pack: pack.saveData,
+  });
+}
+function updateCheckpoint(dt) { if ((CHECK.t -= dt) <= 0) { CHECK.t = 20; if (safeToSave()) checkpoint(); } }
 
 // ------------------------------------------------------------------ cinematic intro
 // black -> wind and wolves in the dark -> the cabin's lights through the blizzard
@@ -900,6 +951,56 @@ const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3();
 const camSide = new THREE.Vector3(), camBack = new THREE.Vector3(), camTarget = new THREE.Vector3();
 const camFwd = new THREE.Vector3(), camRight = new THREE.Vector3(), lookV = new THREE.Vector3(), lookAtV = new THREE.Vector3();
 let interactTarget = null;
+// climbing over a fallen trunk too high to step over
+const MANTLE = { t: -1, push: 0, dur: 1, from: new THREE.Vector3(), to: new THREE.Vector3(), top: 0, heading: 0 };
+// crouching: slower, quieter, lower to the snow (C toggles it; running stands you up)
+const CROUCH = { on: false, k: 0 };
+function tryMantle(hl) {
+  const L = hl.L, q = physics.logAt(L, P.pos.x, P.pos.z, {});
+  const cx = L.ax + L.dx * q.t, cz = L.az + L.dz * q.t;
+  const lx = cx - q.nx * (L.r + 0.5), lz = cz - q.nz * (L.r + 0.5), ly = terrainHeight(lx, lz);
+  if (q.top - ly > 2.2 || openWaterAt(lx, lz, -1) || physics.blocked(lx, ly + 0.9, lz, 0.3)) return false;
+  Object.assign(MANTLE, { t: 0, push: 0, dur: 0.62 + (q.top - P.pos.y) * 0.32, top: q.top + 0.04, heading: Math.atan2(-q.nx, -q.nz) });
+  MANTLE.from.copy(P.pos); MANTLE.to.set(lx, ly, lz);
+  P.vel.set(0, 0, 0); P.vy = 0;
+  audio.footstep('wood', 0.7);
+  return true;
+}
+function updateMantle(dt, playing) {
+  const M = MANTLE;
+  if (state === 'play') M.t += dt / M.dur;
+  const k = Math.min(1, M.t), u = smoothstep(0.12, 0.88, k);
+  P.pos.x = lerp(M.from.x, M.to.x, u); P.pos.z = lerp(M.from.z, M.to.z, u);
+  const base = lerp(M.from.y, M.to.y, u);
+  P.pos.y = base + Math.max(0, M.top - lerp(M.from.y, M.to.y, 0.5)) * Math.sin(Math.PI * clamp((k - 0.04) / 0.86, 0, 1));
+  P.vel.set(0, 0, 0); P.vy = 0; P.grounded = true;
+  const prevH = P.heading;
+  P.heading += clamp(angleDiff(P.heading, M.heading), -8 * dt, 8 * dt);
+  P.turnRate = damp(P.turnRate, angleDiff(prevH, P.heading) / Math.max(dt, 1e-4), 10, dt);
+  hero.root.position.copy(P.pos);
+  hero.root.rotation.y = P.heading;
+  hero.update(dt, bodyArgs({ speed: 0.5, grounded: true, vy: 0, turnRate: P.turnRate, gust: W.gust, time, landVy: 0, accel: 0, lanternUp: false, swing: -1, dodge: 0, mantle: k, crouch: 0 }, false, 99, 0.5));
+  ui.prompt.classList.remove('on');
+  if (k >= 0.5 && !M.over) { M.over = true; audio.footstep('wood', 0.45); }
+  if (k >= 1) {
+    M.t = -1; M.over = false;
+    P.pos.y = physics.groundHeight(P.pos.x, P.pos.z, P.pos.y + 0.3);
+    audio.footstep('snow', 1.1); atmo.puff(P.pos, 1.1); deep.body(P.pos, P.heading, 0.22);
+    SENSE.noise = Math.max(SENSE.noise, 0.7);
+  }
+}
+// noise and scent, for the creatures
+function updateSense(dt, hs, running) {
+  const S = SENSE;
+  const target = hs < 0.25 ? 0.04 : CROUCH.k > 0.5 ? 0.14 : running && hs > 3.5 ? 0.9 : 0.4;
+  S.noise = Math.max(target, S.noise - dt * 0.6);
+  S.crouch = CROUCH.k; S.lantern = combat.lanternUp ? 1 : 0; S.pos = P.pos;
+  if (Math.hypot(P.pos.x - S.lastX, P.pos.z - S.lastZ) > 2) {
+    S.lastX = P.pos.x; S.lastZ = P.pos.z;
+    S.trail.push({ x: P.pos.x, z: P.pos.z, t: time });
+    if (S.trail.length > 400) S.trail.shift();
+  }
+}
 let footFx = 0;
 
 function isIndoor(p) {
@@ -1021,19 +1122,23 @@ function updatePlayer(dt) {
   camFwd.set(-Math.sin(CAM.yaw), 0, -Math.cos(CAM.yaw));
   camRight.set(Math.cos(CAM.yaw), 0, -Math.sin(CAM.yaw));
   if (DRIVE.on) return updateDrive(dt, playing);
+  if (MANTLE.t >= 0) return updateMantle(dt, playing);
 
   const mv = playing ? input.move : { x: 0, y: 0 };
   const running = playing && input.run;
   const indoor = isIndoor(P.pos);
+  if (playing && (input.pressed('KeyC') || input.pressed('Crouch'))) { CROUCH.on = !CROUCH.on; if (CROUCH.on && !CROUCH.told) { CROUCH.told = true; showToast('Low and slow: quieter in the snow, harder to see. C again to stand.', 4.5); } }
+  if (running && Math.hypot(mv.x, mv.y) > 0.1) CROUCH.on = false;
+  CROUCH.k = damp(CROUCH.k, CROUCH.on && !combat.active ? 1 : 0, 7, dt);
   const want = tmp.copy(camFwd).multiplyScalar(mv.y).addScaledVector(camRight, mv.x);
   const wl = want.length();
   const cbo = combat.control(dt, input, playing, P.grounded, P.heading, { x: wl > 0.01 ? want.x / wl : 0, z: wl > 0.01 ? want.z / wl : 0 });
-  ui.touch.classList.toggle('fight', combat.active);
+  ui.touch.classList.toggle('fight', combat.active || !!combat.armed);
   // the storm fights every step: slower into the wind, no proper running, numb legs when frozen
   const stormK = indoor ? 0 : weather.storm;
   const wlen = W.vec.length() || 1;
   const head = wl > 0.01 ? Math.max(0, -(want.x * W.vec.x + want.z * W.vec.y) / (wl * wlen)) : 0;
-  let maxSp = (running && !cbo.noRun ? lerp(RUN, WALK * 1.45, smoothstep(0.3, 0.9, stormK)) : WALK) * (indoor ? 0.85 : 1) * cbo.speedMul;
+  let maxSp = (running && !cbo.noRun ? lerp(RUN, WALK * 1.45, smoothstep(0.3, 0.9, stormK)) : WALK) * (indoor ? 0.85 : 1) * cbo.speedMul * lerp(1, 0.5, CROUCH.k);
   maxSp *= 1 - stormK * (0.15 + 0.3 * head) * (0.8 + W.gust * 0.3);
   maxSp *= 1 - smoothstep(0.6, 1, BODY.cold) * 0.22;
   // slopes: slower climbing, a touch quicker going down (terrain only, not floors)
@@ -1083,6 +1188,15 @@ function updatePlayer(dt) {
   }
   P.turnRate = damp(P.turnRate, angleDiff(prevHeading, P.heading) / Math.max(dt, 1e-4), 10, dt);
 
+  // a trunk too high to step over: keep pushing into it, or press Space, to climb over
+  const hl = P.hitLog;
+  if (hl && playing && P.grounded && !combat.active && wl > 0.01) {
+    const into = -(want.x * hl.nx + want.z * hl.nz) / wl, h = hl.top - P.pos.y;
+    if (into > 0.5 && h > 0.4 && h < 1.4) {
+      MANTLE.push += dt;
+      if ((MANTLE.push > 0.25 || input.pressed('Space')) && tryMantle(hl)) return;
+    } else MANTLE.push = 0;
+  } else MANTLE.push = Math.max(0, MANTLE.push - dt * 2);
   // jump
   if (playing && input.pressed('Space') && P.grounded && !cbo.noJump) {
     P.vy = 4.6;
@@ -1111,6 +1225,7 @@ function updatePlayer(dt) {
   P.pos.x += P.vel.x * dt;
   P.pos.z += P.vel.z * dt;
   physics.resolve(P.pos, 0.33);
+  P.hitLog = physics.hitLog; // other bodies resolve after us: keep our own contact
   // velocity follows what actually happened: pressed against a trunk you slide along it
   // (or stop) and the legs slow with you, instead of marching on the spot
   if (dt > 1e-4 && !cbo.dodgeVel) {
@@ -1152,12 +1267,14 @@ function updatePlayer(dt) {
   P.accel = damp(P.accel || 0, (hs - (P.prevHs ?? hs)) / Math.max(dt, 1e-3), 10, dt); P.prevHs = hs;
   hero.root.position.copy(P.pos);
   const onIce = iceAt(P.pos.x, P.pos.z);
-  hero.root.position.y += indoor ? 0 : onIce ? 0.055 : -0.14; // boots sink into the snow, stand on the ice
+  hero.root.position.y += indoor || P.pos.y - terrainHeight(P.pos.x, P.pos.z) > 0.08 ? 0 : onIce ? 0.055 : -0.14; // boots sink into the snow, stand on the ice (and on a trunk)
   hero.root.rotation.y = P.heading;
   const fireNear = settlement.fireDist(P.pos);
   // sliding on the ice: the legs only walk as fast as you push
   const gait = P.onIce ? Math.min(hs, target.length() + 0.15) : hs;
-  const events = hero.update(dt, bodyArgs({ speed: gait, grounded: P.grounded, vy: P.vy, turnRate: P.turnRate, gust: W.gust, time, landVy: P.landVy, accel: P.accel, lanternUp: cbo.lanternUp, swing: cbo.swing, dodge: cbo.dodge }, indoor, fireNear, hs));
+  const events = hero.update(dt, bodyArgs({ speed: gait, grounded: P.grounded, vy: P.vy, turnRate: P.turnRate, gust: W.gust, time, landVy: P.landVy, accel: P.accel, lanternUp: cbo.lanternUp, swing: cbo.swing, dodge: cbo.dodge, mantle: -1, crouch: CROUCH.k }, indoor, fireNear, hs));
+  updateSense(dt, hs, running);
+  if (cbo.swing >= 0) SENSE.noise = Math.max(SENSE.noise, 0.8);
   for (const ev of events) {
     if (ev === 'land') {
       audio.footstep(indoor ? 'wood' : 'snow', 1.2);
@@ -1404,6 +1521,8 @@ function frame() {
   });
 
   wildlife.update(dt, time, P.pos, camera, state !== 'sleeping');
+  updateCheckpoint(dt);
+  if (state === 'play' || state === 'down' || state === 'talk' || state === 'map' || state === 'journal') pack.update(state === 'play' || state === 'down' ? dt : 0, time);
   forest.update(P.pos, camera);
   world.update(P.pos, dt);
   // far out in the world the border country's own clutter is lost in the snow: stop drawing it
@@ -1513,4 +1632,4 @@ requestAnimationFrame(async () => {
 });
 
 // debug hooks for automated testing
-window.__game = { HOMEVIS, DRIVE, startDrive, stopDrive, world, terrain, forest, combat, setTut, cmap, openMap, story, openJournal, continueGame, wildlife, showDeer, FAINT, startFaint, stranger, lake, deer, deep, CLOCK, startSleep, SLEEP, stats, P, CAM, weather, BODY, cloak, INTRO, startIntro, settlement, scene, hero, atmo, get state() { return state; }, begin, setPaused, physics, camera, renderer, input };
+window.__game = { simTime: () => time, saveGame, quests, checkpoint, pack, HOMEVIS, MANTLE, CROUCH, SENSE, DRIVE, startDrive, stopDrive, world, terrain, forest, combat, setTut, cmap, openMap, story, openJournal, continueGame, wildlife, showDeer, FAINT, startFaint, stranger, lake, deer, deep, CLOCK, startSleep, SLEEP, stats, P, CAM, weather, BODY, cloak, INTRO, startIntro, settlement, scene, hero, atmo, get state() { return state; }, begin, setPaused, physics, camera, renderer, input };

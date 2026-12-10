@@ -1,8 +1,8 @@
 // The world-generation worker: grows forest sectors and builds far terrain tiles off the main
 // thread, so the frame never waits for the world. Requests come in nearest-first; each answer
 // is transferred back as typed arrays.
-import { sectorTrees } from './gen.js?v=1796773551';
-import { makeFiller, tileArrays, worldShade } from './terrain.js?v=1796773551';
+import { sectorTrees } from './gen.js?v=1796937818';
+import { makeFiller, tileArrays, worldShade } from './terrain.js?v=1796937818';
 
 let F = null, TS = 48;
 self.onmessage = (e) => {

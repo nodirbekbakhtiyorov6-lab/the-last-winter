@@ -5,8 +5,8 @@
 // and then drop down to hop about on the snow. Every animal leaves tracks in
 // the deformable snow, and fresh animals arrive with a trail behind them.
 import * as THREE from 'three';
-import { terrainHeight, lakeDist, LAYOUT, lakeDistWorld, worldIceAt, WORLD } from './terrain.js?v=1796773551';
-import { clamp, lerp, damp, angleDiff, smoothstep } from './util.js?v=1796773551';
+import { terrainHeight, lakeDist, LAYOUT, lakeDistWorld, worldIceAt, WORLD } from './terrain.js?v=1796937818';
+import { clamp, lerp, damp, angleDiff, smoothstep } from './util.js?v=1796937818';
 
 const SPH = new THREE.SphereGeometry(1, 10, 7);
 const CONE = new THREE.ConeGeometry(1, 1, 10, 1);
@@ -149,7 +149,7 @@ class Hare {
       }
     } else this.ph = 0.7;
     this.pos.y = terrainHeight(this.pos.x, this.pos.z);
-    W.physics.resolve(this.pos, 0.14, 0.4);
+    W.physics.resolve(this.pos, 0.14, 0.4, 0);
     // pose
     const air = this.ph < 0.6 ? Math.sin(this.ph / 0.6 * Math.PI) : 0;
     const k = this.ph < 0.6 ? this.ph / 0.6 : 1;
@@ -300,7 +300,7 @@ class Fox {
       if (gait > 1) deep.stamp(this.pos.x - fx * 0.2, this.pos.z - fz * 0.2, fx, fz, 0.035, 0.045, 0.7, 1);
     }
     this.pos.y = terrainHeight(this.pos.x, this.pos.z);
-    W.physics.resolve(this.pos, 0.2, 0.6);
+    W.physics.resolve(this.pos, 0.2, 0.6, 0);
     const hf = terrainHeight(this.pos.x + Math.sin(this.heading) * 0.35, this.pos.z + Math.cos(this.heading) * 0.35);
     const hb = terrainHeight(this.pos.x - Math.sin(this.heading) * 0.35, this.pos.z - Math.cos(this.heading) * 0.35);
     const jumpY = jump > 0 && jump < 1 ? Math.sin(jump * Math.PI) * 0.75 : 0;

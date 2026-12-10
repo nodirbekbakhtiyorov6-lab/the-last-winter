@@ -99,6 +99,8 @@
   #journal .e { margin-top: 18px; }
   #journal .e h4 { margin: 0 0 4px; font-weight: 400; font-size: 13px; letter-spacing: .2em; text-transform: uppercase; color: #6e5a45; }
   #journal .e p { margin: 0; font-style: italic; font-size: 15px; }
+  #journal .e.q p + p { margin-top: 8px; }
+  #journal .e.q .qobj { font-style: normal; font-size: 13px; color: #6e5a45; margin-bottom: 8px; }
   #journal .none { font-style: italic; color: #7a6a58; text-align: center; }
   #journal .close { margin-top: 22px; font-family: ui-monospace, Menlo, monospace; font-size: 10px; letter-spacing: .2em; color: #7a6a58; text-align: center; }
   #journal .book { touch-action: pan-y; }
@@ -147,6 +149,8 @@
   #btnRun { right: calc(36px + env(safe-area-inset-right)); bottom: calc(104px + env(safe-area-inset-bottom)); }
   #btnView { right: calc(112px + env(safe-area-inset-right)); bottom: calc(120px + env(safe-area-inset-bottom)); width: 50px; height: 50px; }
   #btnPause { right: calc(16px + env(safe-area-inset-right)); top: calc(16px + env(safe-area-inset-top)); width: 42px; height: 42px; }
+  #btnCrouch { right: calc(112px + env(safe-area-inset-right)); bottom: calc(180px + env(safe-area-inset-bottom)); width: 50px; height: 50px; }
+  #touch.fight #btnCrouch { display: none; }
   #btnStrike, #btnLamp { display: none; }
   #touch.fight #btnStrike, #touch.fight #btnLamp { display: flex; }
   #btnStrike { right: calc(176px + env(safe-area-inset-right)); bottom: calc(34px + env(safe-area-inset-bottom)); }
@@ -192,6 +196,7 @@
     <div class="tbtn" id="btnUse">USE</div>
     <div class="tbtn" id="btnRun">RUN</div>
     <div class="tbtn" id="btnView">VIEW</div>
+    <div class="tbtn" id="btnCrouch">LOW</div>
     <div class="tbtn" id="btnPause">II</div>
     <div class="tbtn" id="btnStrike">STAFF</div>
     <div class="tbtn" id="btnLamp">LAMP</div>
@@ -246,6 +251,6 @@
   <div id="skip">CLICK TO SKIP</div>
   <div id="loading" class="layer fade">GATHERING SNOW…</div>
 
-  <script type="module" src="./js/main.js?v=1796773551"></script>
+  <script type="module" src="./js/main.js?v=1796937818"></script>
 </body>
 </html>
